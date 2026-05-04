@@ -20,6 +20,8 @@ The frontend automatically submits after speech ends. During assistant playback,
 
 LiveKit is scaffolded through `/livekit/token`. The browser can add full LiveKit room publishing/subscribing without changing the AI pipeline adapters.
 
+The local real-time implementation starts with a separate LiveKit worker process that joins rooms, runs the assistant pipeline, and publishes assistant audio back into the room.
+
 ## Backend Modules
 
 - `config`: environment settings

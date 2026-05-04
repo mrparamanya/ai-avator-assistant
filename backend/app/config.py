@@ -41,6 +41,7 @@ class Settings:
     livekit_url: str = os.getenv("LIVEKIT_URL", "")
     livekit_api_key: str = os.getenv("LIVEKIT_API_KEY", "")
     livekit_api_secret: str = os.getenv("LIVEKIT_API_SECRET", "")
+    groq_base_url: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
     groq_model: str = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
     default_language: str = os.getenv("DEFAULT_LANGUAGE", "en")
@@ -51,6 +52,17 @@ class Settings:
     max_memory_messages: int = int(os.getenv("MAX_MEMORY_MESSAGES", "12"))
     stt_provider: str = os.getenv("STT_PROVIDER", "google")
     tts_provider: str = os.getenv("TTS_PROVIDER", "edge")
+    livekit_worker_greeting: str = os.getenv(
+        "LIVEKIT_WORKER_GREETING",
+        "হ্যালো! আপনার লোকাল এআই অ্যাসিস্ট্যান্ট এখন রেডি।",
+    )
+    livekit_worker_system_prompt: str = os.getenv(
+        "LIVEKIT_WORKER_SYSTEM_PROMPT",
+        (
+            "আপনি একজন দক্ষ এআই অ্যাসিস্ট্যান্ট। ছোট, পরিষ্কার, এবং কথা বলার মতো উত্তর দিন। "
+            "Bangla বা English এ ব্যবহারকারীর ভাষা অনুযায়ী উত্তর দিন।"
+        ),
+    )
     audio_storage_dir: Path = Path(os.getenv("AUDIO_STORAGE_DIR", "backend/storage/audio"))
 
     @property

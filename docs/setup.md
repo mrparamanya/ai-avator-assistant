@@ -21,6 +21,33 @@ Required for LiveKit room tokens:
 - `LIVEKIT_API_KEY`
 - `LIVEKIT_API_SECRET`
 
+Local LiveKit worker and room flow:
+
+1. Start a self-hosted LiveKit server on `localhost`.
+2. Start the FastAPI backend so `/livekit/token` is available.
+3. Start the LiveKit worker in a separate terminal.
+4. Start the frontend and join the room from the browser.
+
+Example local LiveKit server:
+
+```powershell
+docker run --rm -p 7880:7880 -p 7881:7881 -e LIVEKIT_KEYS=localkey:localsecret livekit/livekit-server:latest
+```
+
+Required for the local LiveKit worker:
+
+- `GROQ_BASE_URL`, default `https://api.groq.com/openai/v1`
+- `GROQ_API_KEY`
+- `GROQ_MODEL`
+- `LIVEKIT_WORKER_GREETING`
+- `LIVEKIT_WORKER_SYSTEM_PROMPT`
+
+Run the worker from `backend/` in a separate terminal:
+
+```powershell
+python -m worker.livekit_worker
+```
+
 ## Frontend
 
 ```powershell
