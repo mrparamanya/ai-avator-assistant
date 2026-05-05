@@ -31,10 +31,16 @@ cp .env.example .env
 # Edit .env and set GROQ_API_KEY, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
 ```
 
-2. Start a local LiveKit server (optional — skip if using LiveKit Cloud):
+2. Start a local LiveKit server with the repo compose file:
 
 ```powershell
-docker run --rm -p 7880:7880 -p 7881:7881 -e LIVEKIT_KEYS=localkey:localsecret livekit/livekit-server:latest
+docker compose -f docker-compose.livekit.yml up
+```
+
+If you prefer `docker run`, the key format must include a space after the colon:
+
+```powershell
+docker run --rm -p 7880:7880 -p 7881:7881 -e LIVEKIT_KEYS="localkey: localsecret" livekit/livekit-server:latest
 ```
 
 3. Backend: create venv, install, and run the API server:
@@ -57,6 +63,7 @@ cd backend
 Notes:
 - Use `LIVEKIT_URL=ws://localhost:7880` for a local server, or `wss://...` for LiveKit Cloud.
 - Ensure `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` match your LiveKit instance.
+- The local LiveKit server in `docker-compose.livekit.yml` uses `localkey` and `localsecret`.
 
 5. Frontend (in another terminal):
 
