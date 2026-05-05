@@ -36,6 +36,14 @@ docker run --rm -p 7880:7880 -p 7881:7881 -e LIVEKIT_KEYS=localkey:localsecret l
 
 Set `LIVEKIT_URL=ws://localhost:7880` in your backend `.env` before starting the worker.
 
+Or use the repo compose file from the project root:
+
+```powershell
+docker compose -f docker-compose.livekit.yml up
+```
+
+Important: `LIVEKIT_KEYS` must include a space after the colon, for example `localkey: localsecret`.
+
 Required for the local LiveKit worker:
 
 - `GROQ_BASE_URL`, default `https://api.groq.com/openai/v1`
