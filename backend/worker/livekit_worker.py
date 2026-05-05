@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 from pathlib import Path
 from types import TracebackType
@@ -26,6 +27,19 @@ from livekit.agents.types import APIConnectOptions, DEFAULT_API_CONNECT_OPTIONS,
 from livekit.agents.utils import merge_frames
 from livekit.agents.voice import Agent, AgentSession
 from livekit.plugins import openai, silero
+
+
+def _prewarm(process) -> None:
+    process.userdata["vad"] = silero.VAD.load()
+
+
+def _get_vad(ctx: JobContext):
+    proc = getattr(ctx, "proc", None)
+    if proc is not None:
+        vad = getattr(proc, "userdata", {}).get("vad")
+        if vad is not None:
+            return vad
+    return silero.VAD.load()
 
 
 def _normalize_groq_livekit_base_url(base_url: str) -> str:
@@ -175,7 +189,7 @@ async def entrypoint(ctx: JobContext) -> None:
         stt=stt,
         llm=llm,
         tts=tts,
-        vad=silero.VAD.load(),
+        vad=_get_vad(ctx),
     )
 
     agent = Agent(instructions=settings.livekit_worker_system_prompt)
@@ -185,7 +199,14 @@ async def entrypoint(ctx: JobContext) -> None:
 
 
 def main() -> None:
-    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint))
+    worker_http_port = int(os.getenv("LIVEKIT_WORKER_HTTP_PORT", "8083"))
+    cli.run_app(
+        WorkerOptions(
+            entrypoint_fnc=entrypoint,
+            prewarm_fnc=_prewarm,
+            port=worker_http_port,
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { Mic, MicOff, PhoneCall, PhoneOff, Radio, Square, Volume2 } from "lucide-react";
-import { Room, RoomEvent } from "livekit-client";
+import { ConnectionState, Room, RoomEvent } from "livekit-client";
 import "./styles.css";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api";
@@ -64,6 +64,22 @@ function App() {
   const requestControllerRef = React.useRef(null);
   const statusRef = React.useRef(status);
 
+  function unlockAudio() {
+    if (!audioRef.current) {
+      return;
+    }
+    audioRef.current.muted = true;
+    const playAttempt = audioRef.current.play();
+    if (playAttempt?.catch) {
+      playAttempt.catch(() => {});
+    }
+    setTimeout(() => {
+      if (audioRef.current) {
+        audioRef.current.muted = false;
+      }
+    }, 0);
+  }
+
   React.useEffect(() => {
     statusRef.current = status;
   }, [status]);
@@ -115,6 +131,7 @@ function App() {
     setError("");
     setStatus("connecting");
     try {
+      unlockAudio();
       const stream = await getVoiceStream();
       setMediaStream(stream);
       startVadMonitor(stream);
@@ -138,6 +155,22 @@ function App() {
 
       const tokenPayload = await tokenResponse.json();
       const room = new Room({ adaptiveStream: true, dynacast: true });
+
+      room.on(RoomEvent.ConnectionStateChanged, (state) => {
+        if (state === ConnectionState.Reconnecting) {
+          setStatus("connecting");
+          return;
+        }
+        if (state === ConnectionState.Connected) {
+          setStatus("listening");
+          return;
+        }
+        if (state === ConnectionState.Disconnected) {
+          if (statusRef.current !== "error") {
+            setStatus("idle");
+          }
+        }
+      });
 
       room.on(RoomEvent.TrackSubscribed, (track) => {
         if (track.kind !== "audio" || !audioRef.current) {
@@ -537,6 +570,8 @@ function App() {
       </section>
       <audio
         ref={audioRef}
+        autoPlay
+        playsInline
         onEnded={() => {
           if (livekitConnected) {
             setStatus(getLocalMicTrack()?.enabled === false ? "idle" : "listening");
