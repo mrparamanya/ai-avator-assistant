@@ -183,7 +183,7 @@ Start services in this order for local development:
 Example local LiveKit server:
 
 ```powershell
-docker run --rm -p 7880:7880 -p 7881:7881 -e LIVEKIT_KEYS=localkey:localsecret livekit/livekit-server:latest
+docker run --rm -p 7880:7880 -p 7881:7881 -e LIVEKIT_KEYS="localkey: 0123456789abcdef0123456789abcdef" livekit/livekit-server:latest
 ```
 
 Worker start command:

@@ -154,41 +154,37 @@ class BackendEdgeTTS(LiveKitTTS[None]):
         )
 
 
-def build_entrypoint():
-    async def entrypoint(ctx: JobContext) -> None:
-        settings = Settings()
-        if not settings.livekit_is_configured:
-            raise RuntimeError("Set LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET before starting the worker.")
-        if not settings.groq_api_key:
-            raise RuntimeError("Set GROQ_API_KEY before starting the worker.")
+async def entrypoint(ctx: JobContext) -> None:
+    settings = Settings()
+    if not settings.livekit_is_configured:
+        raise RuntimeError("Set LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET before starting the worker.")
+    if not settings.groq_api_key:
+        raise RuntimeError("Set GROQ_API_KEY before starting the worker.")
 
-        await ctx.connect()
+    await ctx.connect()
 
-        llm = openai.LLM(
-            base_url=_normalize_groq_livekit_base_url(settings.groq_base_url),
-            api_key=settings.groq_api_key,
-            model=settings.groq_model,
-        )
-        stt = BackendSpeechToText(settings)
-        tts = BackendEdgeTTS(settings)
+    llm = openai.LLM(
+        base_url=_normalize_groq_livekit_base_url(settings.groq_base_url),
+        api_key=settings.groq_api_key,
+        model=settings.groq_model,
+    )
+    stt = BackendSpeechToText(settings)
+    tts = BackendEdgeTTS(settings)
 
-        session = AgentSession(
-            stt=stt,
-            llm=llm,
-            tts=tts,
-            vad=silero.VAD.load(),
-        )
+    session = AgentSession(
+        stt=stt,
+        llm=llm,
+        tts=tts,
+        vad=silero.VAD.load(),
+    )
 
-        agent = Agent(instructions=settings.livekit_worker_system_prompt)
+    agent = Agent(instructions=settings.livekit_worker_system_prompt)
 
-        await session.start(agent, room=ctx.room)
-        session.say(settings.livekit_worker_greeting, allow_interruptions=True)
-
-    return cli, WorkerOptions, entrypoint
+    await session.start(agent, room=ctx.room)
+    session.say(settings.livekit_worker_greeting, allow_interruptions=True)
 
 
 def main() -> None:
-    cli, WorkerOptions, entrypoint = build_entrypoint()
     cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint))
 
 

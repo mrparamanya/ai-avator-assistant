@@ -40,7 +40,7 @@ docker compose -f docker-compose.livekit.yml up
 If you prefer `docker run`, the key format must include a space after the colon:
 
 ```powershell
-docker run --rm -p 7880:7880 -p 7881:7881 -e LIVEKIT_KEYS="localkey: localsecret" livekit/livekit-server:latest
+docker run --rm -p 7880:7880 -p 7881:7881 -e LIVEKIT_KEYS="localkey: 0123456789abcdef0123456789abcdef" livekit/livekit-server:latest
 ```
 
 3. Backend: create venv, install, and run the API server:
@@ -63,7 +63,7 @@ cd backend
 Notes:
 - Use `LIVEKIT_URL=ws://localhost:7880` for a local server, or `wss://...` for LiveKit Cloud.
 - Ensure `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` match your LiveKit instance.
-- The local LiveKit server in `docker-compose.livekit.yml` uses `localkey` and `localsecret`.
+- The local LiveKit server in `docker-compose.livekit.yml` uses `localkey` and a 32-character secret.
 
 5. Frontend (in another terminal):
 

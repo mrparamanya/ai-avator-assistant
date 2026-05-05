@@ -7,4 +7,4 @@ services:
       - "7880:7880"
       - "7881:7881"
     environment:
-      LIVEKIT_KEYS: "localkey: localsecret"
+      LIVEKIT_KEYS: "localkey: 0123456789abcdef0123456789abcdef"

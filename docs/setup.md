@@ -31,7 +31,7 @@ Local LiveKit worker and room flow:
 Example local LiveKit server:
 
 ```powershell
-docker run --rm -p 7880:7880 -p 7881:7881 -e LIVEKIT_KEYS=localkey:localsecret livekit/livekit-server:latest
+docker run --rm -p 7880:7880 -p 7881:7881 -e LIVEKIT_KEYS="localkey: 0123456789abcdef0123456789abcdef" livekit/livekit-server:latest
 ```
 
 Set `LIVEKIT_URL=ws://localhost:7880` in your backend `.env` before starting the worker.
@@ -42,7 +42,7 @@ Or use the repo compose file from the project root:
 docker compose -f docker-compose.livekit.yml up
 ```
 
-Important: `LIVEKIT_KEYS` must include a space after the colon, for example `localkey: localsecret`.
+Important: `LIVEKIT_KEYS` must include a space after the colon and use a secret that is at least 32 characters long.
 
 Required for the local LiveKit worker:
 
