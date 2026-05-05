@@ -19,3 +19,66 @@ backend/   FastAPI app and AI pipeline services
 frontend/  React + Vite browser app
 docs/      Setup and architecture notes
 ```
+
+## Full Voice Run (local)
+
+Follow these steps to run the full voice loop locally (LiveKit + backend + worker + frontend).
+
+1. Copy environment template and edit values:
+
+```powershell
+cp .env.example .env
+# Edit .env and set GROQ_API_KEY, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
+```
+
+2. Start a local LiveKit server (optional — skip if using LiveKit Cloud):
+
+```powershell
+docker run --rm -p 7880:7880 -p 7881:7881 -e LIVEKIT_KEYS=localkey:localsecret livekit/livekit-server:latest
+```
+
+3. Backend: create venv, install, and run the API server:
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+4. In a separate terminal, start the LiveKit worker (joins room and runs assistant pipeline):
+
+```powershell
+cd backend
+& .\.venv\python.exe -m worker.livekit_worker start
+```
+
+Notes:
+- Use `LIVEKIT_URL=ws://localhost:7880` for a local server, or `wss://...` for LiveKit Cloud.
+- Ensure `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` match your LiveKit instance.
+
+5. Frontend (in another terminal):
+
+```powershell
+cd frontend
+npm install
+npm.cmd run dev -- --port 5173
+```
+
+6. Verify the system:
+- Health: `GET http://localhost:8000/health`
+- HTTP fallback test (upload a WAV):
+
+```bash
+curl -X POST -F "audio=@/path/to/example.wav" -F "session_id=default" http://localhost:8000/voice/respond
+```
+
+- LiveKit test: open the frontend, enable LiveKit mode (Connect) and speak — the worker should appear in logs and assistant audio should stream to the room.
+
+## Troubleshooting
+
+- If the worker prints a `registered worker` line with a `wss://` URL, it connected to LiveKit Cloud.
+- If you see connection errors, confirm `LIVEKIT_URL` uses `ws://` (local) or `wss://` (cloud) and the server is running.
+- If no speech is detected, check the frontend VAD settings and upload a short WAV to `/voice/respond` to isolate STT/LLM/TTS.
+

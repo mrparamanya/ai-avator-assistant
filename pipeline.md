@@ -123,7 +123,7 @@ Browser microphone
 2. `LiveKitService` signs the token with `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET`.
 3. The browser joins the room with `livekit-client`.
 4. The browser publishes the microphone track into the room.
-5. `python -m worker.livekit_worker` joins the same room as a separate process.
+5. `python -m worker.livekit_worker start` joins the same room as a separate process.
 6. The worker listens for user audio and runs the assistant pipeline.
 7. The worker uses the backend STT adapter, Groq LLM, language routing, and Edge TTS wrapper.
 8. Assistant audio is published back into the room.
@@ -190,7 +190,7 @@ Worker start command:
 
 ```powershell
 cd backend
-& .\venv\python.exe -m worker.livekit_worker
+& .\venv\python.exe -m worker.livekit_worker start
 ```
 
 ## 9. Failure and Fallback Rules
