@@ -7,7 +7,7 @@ import "./styles.css";
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api";
 const API_LABEL =
   import.meta.env.VITE_API_BASE_URL || `${window.location.origin}/api (proxied to :8000 in dev)`;
-const HTTP_FALLBACK_ENABLED = import.meta.env.VITE_HTTP_FALLBACK_ENABLED !== "false";
+const HTTP_FALLBACK_ENABLED = import.meta.env.VITE_HTTP_FALLBACK_ENABLED === "true";
 
 const STATUS_LABELS = {
   idle: "Idle",
