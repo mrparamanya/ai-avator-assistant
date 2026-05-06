@@ -3,8 +3,7 @@ services:
     image: livekit/livekit-server:latest
     container_name: ai-avatar-livekit
     restart: unless-stopped
-    ports:
-      - "7880:7880"
-      - "7881:7881"
+    command: --node-ip 172.16.57.81 
+    network_mode: "host"
     environment:
       LIVEKIT_KEYS: "localkey: 0123456789abcdef0123456789abcdef"
