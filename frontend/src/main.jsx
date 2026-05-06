@@ -62,10 +62,12 @@ function App() {
   const [selectedMode, setSelectedMode] = React.useState(
     HTTP_FALLBACK_ENABLED ? "http" : "livekit",
   );
+  const [httpFallbackEnabled, setHttpFallbackEnabled] = React.useState(HTTP_FALLBACK_ENABLED);
+  const [modeSyncPending, setModeSyncPending] = React.useState(false);
   const [lastResponse, setLastResponse] = React.useState(null);
   const [error, setError] = React.useState("");
   const [activeApiBaseUrl] = React.useState(API_LABEL);
-  const isHttpMode = selectedMode === "http" && HTTP_FALLBACK_ENABLED;
+  const isHttpMode = selectedMode === "http";
   const connectionModeLabel = livekitConnected
     ? "LiveKit room"
     : isHttpMode
@@ -147,7 +149,7 @@ function App() {
       roomRef.current = null;
     }
     if (!options.silent) {
-      logAppEvent("info", HTTP_FALLBACK_ENABLED ? "Connection mode reset to HTTP fallback" : "Connection mode reset to room-only", {
+      logAppEvent("info", httpFallbackEnabled ? "Connection mode reset to HTTP fallback" : "Connection mode reset to room-only", {
         sessionId,
       });
     }
@@ -265,7 +267,7 @@ function App() {
       mediaStream?.getTracks().forEach((track) => track.stop());
       disconnectLiveKitRoom({ skipDisconnect: true });
       setMediaStream(null);
-      logAppEvent("warn", HTTP_FALLBACK_ENABLED ? "LiveKit connection failed, falling back to HTTP mode" : "LiveKit connection failed in room-only mode", {
+      logAppEvent("warn", httpFallbackEnabled ? "LiveKit connection failed, falling back to HTTP mode" : "LiveKit connection failed in room-only mode", {
         sessionId,
         reason: err instanceof Error ? err.message : String(err),
       });
@@ -527,6 +529,66 @@ function App() {
     setLastResponse(null);
   }
 
+  React.useEffect(() => {
+    let mounted = true;
+
+    const hydrateMode = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/sessions/${sessionId}/mode`);
+        if (!response.ok) {
+          throw new Error(`Mode sync failed with HTTP ${response.status}`);
+        }
+        const payload = await response.json();
+        if (!mounted) {
+          return;
+        }
+        setHttpFallbackEnabled(Boolean(payload.http_fallback_enabled));
+        setSelectedMode(payload.mode === "http" ? "http" : "livekit");
+      } catch {
+        if (!mounted) {
+          return;
+        }
+        setHttpFallbackEnabled(HTTP_FALLBACK_ENABLED);
+      }
+    };
+
+    void hydrateMode();
+
+    return () => {
+      mounted = false;
+    };
+  }, [sessionId]);
+
+  async function updateSessionMode(mode) {
+    if (mode === selectedMode || modeSyncPending) {
+      return;
+    }
+
+    setError("");
+    setModeSyncPending(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/sessions/${sessionId}/mode`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ mode }),
+      });
+
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload.detail || `Mode update failed with HTTP ${response.status}`);
+      }
+
+      setHttpFallbackEnabled(Boolean(payload.http_fallback_enabled));
+      setSelectedMode(payload.mode === "http" ? "http" : "livekit");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update mode");
+    } finally {
+      setModeSyncPending(false);
+    }
+  }
+
   const connectionDetails = livekitConnected
     ? {
         mode: "LiveKit room",
@@ -576,22 +638,32 @@ function App() {
             <button
               type="button"
               className={`mode-switch-button ${selectedMode === "livekit" ? "mode-switch-button--active" : ""}`}
-              onClick={() => setSelectedMode("livekit")}
-              disabled={status === "connecting" || status === "processing" || livekitConnected}
+              onClick={() => {
+                void updateSessionMode("livekit");
+              }}
+              disabled={
+                status === "connecting" ||
+                status === "processing" ||
+                livekitConnected ||
+                modeSyncPending
+              }
             >
               LiveKit room
             </button>
             <button
               type="button"
               className={`mode-switch-button ${selectedMode === "http" ? "mode-switch-button--active" : ""}`}
-              onClick={() => setSelectedMode("http")}
+              onClick={() => {
+                void updateSessionMode("http");
+              }}
               disabled={
-                !HTTP_FALLBACK_ENABLED ||
+                !httpFallbackEnabled ||
                 status === "connecting" ||
                 status === "processing" ||
-                livekitConnected
+                livekitConnected ||
+                modeSyncPending
               }
-              title={!HTTP_FALLBACK_ENABLED ? "HTTP fallback is disabled by configuration" : "HTTP fallback mode"}
+              title={!httpFallbackEnabled ? "HTTP fallback is disabled by backend configuration" : "HTTP fallback mode"}
             >
               HTTP fallback
             </button>
@@ -686,7 +758,6 @@ function App() {
       <audio
         ref={audioRef}
         autoPlay
-        playsInline
         onEnded={() => {
           if (livekitConnected) {
             setStatus(getLocalMicTrack()?.enabled === false ? "idle" : "listening");

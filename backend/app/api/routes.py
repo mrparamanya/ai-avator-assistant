@@ -12,6 +12,8 @@ from ..models.schemas import (
     LiveKitTokenResponse,
     MemoryMessage,
     SessionMemoryResponse,
+    SessionModeRequest,
+    SessionModeResponse,
     VoiceResponse,
 )
 from ..services.livekit_service import LiveKitService
@@ -108,3 +110,40 @@ async def clear_session_memory(session_id: str) -> SessionMemoryResponse:
     session_store.clear(session_id)
     logger.info("Session memory cleared session_id=%s", session_id)
     return SessionMemoryResponse(session_id=session_id, messages=[])
+
+
+@router.get("/sessions/{session_id}/mode", response_model=SessionModeResponse)
+async def get_session_mode(
+    session_id: str,
+    settings: Settings = Depends(get_settings),
+) -> SessionModeResponse:
+    mode = session_store.get_mode(session_id)
+    if mode == "http" and not settings.http_fallback_enabled:
+        mode = "livekit"
+    return SessionModeResponse(
+        session_id=session_id,
+        mode=mode,
+        http_fallback_enabled=settings.http_fallback_enabled,
+    )
+
+
+@router.put("/sessions/{session_id}/mode", response_model=SessionModeResponse)
+async def set_session_mode(
+    session_id: str,
+    request: SessionModeRequest,
+    settings: Settings = Depends(get_settings),
+) -> SessionModeResponse:
+    if request.mode == "http" and not settings.http_fallback_enabled:
+        raise HTTPException(status_code=400, detail="HTTP fallback is disabled in backend configuration")
+
+    try:
+        mode = session_store.set_mode(session_id, request.mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    logger.info("Session mode updated session_id=%s mode=%s", session_id, mode)
+    return SessionModeResponse(
+        session_id=session_id,
+        mode=mode,
+        http_fallback_enabled=settings.http_fallback_enabled,
+    )

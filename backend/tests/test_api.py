@@ -47,3 +47,25 @@ def test_session_memory_can_be_read_and_cleared():
     delete_response = client.delete("/sessions/test-session/memory")
     assert delete_response.status_code == 200
     assert delete_response.json()["messages"] == []
+
+
+def test_session_mode_can_be_read_and_updated():
+    session_id = "mode-session"
+
+    get_response = client.get(f"/sessions/{session_id}/mode")
+    assert get_response.status_code == 200
+    assert get_response.json()["mode"] == "livekit"
+
+    update_response = client.put(f"/sessions/{session_id}/mode", json={"mode": "livekit"})
+    assert update_response.status_code == 200
+    assert update_response.json()["mode"] == "livekit"
+
+
+def test_session_mode_rejects_http_when_disabled():
+    session_id = "mode-disabled"
+    app.dependency_overrides[get_settings] = lambda: Settings(http_fallback_enabled=False)
+    response = client.put(f"/sessions/{session_id}/mode", json={"mode": "http"})
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 400
+    assert "HTTP fallback is disabled" in response.json()["detail"]

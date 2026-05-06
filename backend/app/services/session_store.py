@@ -9,6 +9,7 @@ class SessionState:
     messages: list[dict[str, str]] = field(default_factory=list)
     active_turn_id: int = 0
     interrupted_turn_id: int = 0
+    selected_mode: str = "livekit"
 
 
 class SessionStore:
@@ -52,6 +53,19 @@ class SessionStore:
     def clear(self, session_id: str) -> None:
         with self._lock:
             self._sessions.pop(session_id, None)
+
+    def get_mode(self, session_id: str) -> str:
+        with self._lock:
+            state = self._sessions.setdefault(session_id, SessionState())
+            return state.selected_mode
+
+    def set_mode(self, session_id: str, mode: str) -> str:
+        if mode not in {"livekit", "http"}:
+            raise ValueError("Mode must be either 'livekit' or 'http'")
+        with self._lock:
+            state = self._sessions.setdefault(session_id, SessionState())
+            state.selected_mode = mode
+            return state.selected_mode
 
 
 session_store = SessionStore()

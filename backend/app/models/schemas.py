@@ -50,3 +50,13 @@ class MemoryMessage(BaseModel):
 class SessionMemoryResponse(BaseModel):
     session_id: str
     messages: list[MemoryMessage]
+
+
+class SessionModeRequest(BaseModel):
+    mode: str = Field(..., pattern="^(livekit|http)$")
+
+
+class SessionModeResponse(BaseModel):
+    session_id: str
+    mode: str
+    http_fallback_enabled: bool
