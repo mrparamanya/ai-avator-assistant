@@ -109,7 +109,6 @@ class _EdgeTTSChunkedStream(ChunkedStream):
             mime_type="audio/pcm",
             stream=False,
         )
-        output_emitter.start_segment(segment_id=uuid4().hex)
 
         temp_path = Path(tempfile.mkstemp(suffix=".mp3")[1])
         try:

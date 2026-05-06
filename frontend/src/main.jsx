@@ -10,6 +10,7 @@ const API_LABEL =
 
 const STATUS_LABELS = {
   idle: "Idle",
+  
   connecting: "Connecting",
   listening: "Listening",
   processing: "Processing",
