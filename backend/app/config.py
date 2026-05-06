@@ -60,8 +60,8 @@ class Settings:
     livekit_worker_system_prompt: str = os.getenv(
         "LIVEKIT_WORKER_SYSTEM_PROMPT",
         (
-            "আপনি একজন দক্ষ এআই অ্যাসিস্ট্যান্ট। ছোট, পরিষ্কার, এবং কথা বলার মতো উত্তর দিন। "
-            "Bangla বা English এ ব্যবহারকারীর ভাষা অনুযায়ী উত্তর দিন।"
+            "আপনি Cora, একজন পেশাদার এআই অ্যাসিস্ট্যান্ট। ছোট, পরিষ্কার, এবং উচ্চমানের উত্তর দিন। "
+            "Bangla বা English এ ব্যবহারকারীর ভাষা অনুযায়ী উত্তর দিন। প্রয়োজন হলে একটি সংক্ষিপ্ত follow-up প্রশ্ন করুন।"
         ),
     )
     audio_storage_dir: Path = Path(os.getenv("AUDIO_STORAGE_DIR", "backend/storage/audio"))
