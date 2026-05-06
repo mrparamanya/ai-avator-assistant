@@ -26,6 +26,20 @@ const VAD_CONFIG = {
   minPeakLevel: 0.02,
 };
 
+function logAppEvent(level, message, details = {}) {
+  const payload = Object.keys(details).length ? details : undefined;
+  const prefix = "[AI Avatar]";
+  if (level === "warn") {
+    console.warn(prefix, message, payload || "");
+    return;
+  }
+  if (level === "error") {
+    console.error(prefix, message, payload || "");
+    return;
+  }
+  console.info(prefix, message, payload || "");
+}
+
 function generateSessionId() {
   if (typeof crypto !== "undefined" && crypto.randomUUID) {
     return crypto.randomUUID();
@@ -122,6 +136,11 @@ function App() {
       }
       roomRef.current = null;
     }
+    if (!options.silent) {
+      logAppEvent("info", "Connection mode reset to HTTP fallback", {
+        sessionId,
+      });
+    }
     setLivekitConnected(false);
     setLivekitRoomName("");
     setLivekitIdentity("");
@@ -214,6 +233,11 @@ function App() {
       setLivekitConnected(true);
       setLivekitRoomName(tokenPayload.room_name || sessionId);
       setLivekitIdentity(tokenPayload.identity || `user-${sessionId.slice(0, 8)}`);
+      logAppEvent("info", "LiveKit room connected", {
+        roomName: tokenPayload.room_name || sessionId,
+        identity: tokenPayload.identity || `user-${sessionId.slice(0, 8)}`,
+        url: tokenPayload.url,
+      });
       setLastResponse({
         transcript: "",
         response_text: "LiveKit room connected. Speak naturally to stream audio.",
@@ -231,6 +255,10 @@ function App() {
       mediaStream?.getTracks().forEach((track) => track.stop());
       disconnectLiveKitRoom({ skipDisconnect: true });
       setMediaStream(null);
+      logAppEvent("warn", "LiveKit connection failed, falling back to HTTP mode", {
+        sessionId,
+        reason: err instanceof Error ? err.message : String(err),
+      });
       setError(err instanceof Error ? err.message : "Microphone permission failed");
       setStatus("error");
     }
@@ -392,6 +420,11 @@ function App() {
     setStatus("processing");
     setError("");
 
+    logAppEvent("info", "Submitting audio through HTTP fallback", {
+      sessionId,
+      endpoint: `${API_BASE_URL}/voice/respond`,
+    });
+
     const blob = encodeWav(recordedBuffersRef.current, sampleRateRef.current);
     if (blob.size <= 44) {
       setStatus("idle");
@@ -406,6 +439,12 @@ function App() {
       requestControllerRef.current = new AbortController();
       const response = await postVoiceRequest(formData, requestControllerRef.current.signal);
       const payload = await response.json();
+      logAppEvent("info", "HTTP fallback response received", {
+        sessionId,
+        interrupted: Boolean(payload.interrupted),
+        selectedVoice: payload.selected_voice,
+        detectedLanguage: payload.detected_language,
+      });
       if (payload.interrupted) {
         setStatus("idle");
         return;

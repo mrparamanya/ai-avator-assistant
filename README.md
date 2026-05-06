@@ -31,10 +31,10 @@ cp .env.example .env
 # Edit .env and set GROQ_API_KEY, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
 ```
 
-2. Start a local LiveKit server with the repo compose file:
+2. Start the local LiveKit server with the repo compose file:
 
 ```powershell
-docker compose -f docker-compose.livekit.yml up
+docker compose up -d
 ```
 
 If you prefer `docker run`, the key format must include a space after the colon:
@@ -63,7 +63,8 @@ cd backend
 Notes:
 - Use `LIVEKIT_URL=ws://localhost:7880` for a local server, or `wss://...` for LiveKit Cloud.
 - Ensure `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` match your LiveKit instance.
-- The local LiveKit server in `docker-compose.livekit.yml` uses `localkey` and a 32-character secret.
+- The local LiveKit server uses `localkey` and a 32-character secret.
+- If you access the browser from another machine on the LAN, set `LIVEKIT_NODE_IP` to the host's reachable LAN IP instead of `127.0.0.1`.
 
 5. Frontend (in another terminal):
 

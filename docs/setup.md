@@ -39,10 +39,11 @@ Set `LIVEKIT_URL=ws://localhost:7880` in your backend `.env` before starting the
 Or use the repo compose file from the project root:
 
 ```powershell
-docker compose -f docker-compose.livekit.yml up
+docker compose up -d
 ```
 
 Important: `LIVEKIT_KEYS` must include a space after the colon and use a secret that is at least 32 characters long.
+For local-only testing, `LIVEKIT_NODE_IP=127.0.0.1` is fine. If the browser is on another machine, set `LIVEKIT_NODE_IP` to the host's LAN IP so LiveKit advertises a reachable ICE candidate.
 
 Required for the local LiveKit worker:
 

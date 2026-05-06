@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from ..config import Settings, get_settings
@@ -17,6 +19,7 @@ from ..services.orchestrator import Orchestrator, PipelineError
 from ..services.session_store import session_store
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -37,8 +40,16 @@ async def create_livekit_token(
 ) -> LiveKitTokenResponse:
     service = LiveKitService(settings)
     try:
-        return service.create_token(request)
+        response = service.create_token(request)
+        logger.info(
+            "LiveKit token issued for room=%s identity=%s url=%s",
+            response.room_name,
+            response.identity,
+            response.url,
+        )
+        return response
     except ValueError as exc:
+        logger.warning("LiveKit token request failed: %s", exc)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
@@ -55,16 +66,27 @@ async def voice_respond(
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Audio upload is empty")
 
+    logger.info("HTTP fallback voice request received for session_id=%s size=%s", session_id, len(audio_bytes))
+
     orchestrator = Orchestrator(settings)
     try:
-        return await orchestrator.respond(audio_bytes=audio_bytes, session_id=session_id)
+        response = await orchestrator.respond(audio_bytes=audio_bytes, session_id=session_id)
+        logger.info(
+            "HTTP fallback voice response completed for session_id=%s interrupted=%s voice=%s",
+            session_id,
+            response.interrupted,
+            response.selected_voice,
+        )
+        return response
     except PipelineError as exc:
+        logger.error("HTTP fallback voice pipeline failed for session_id=%s: %s", session_id, exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/sessions/{session_id}/interrupt", response_model=InterruptResponse)
 async def interrupt_session(session_id: str) -> InterruptResponse:
     interrupted, active_turn_id = session_store.interrupt(session_id)
+    logger.info("Session interrupted session_id=%s active_turn_id=%s", session_id, active_turn_id)
     return InterruptResponse(
         session_id=session_id,
         interrupted=interrupted,
@@ -83,4 +105,5 @@ async def get_session_memory(session_id: str) -> SessionMemoryResponse:
 @router.delete("/sessions/{session_id}/memory", response_model=SessionMemoryResponse)
 async def clear_session_memory(session_id: str) -> SessionMemoryResponse:
     session_store.clear(session_id)
+    logger.info("Session memory cleared session_id=%s", session_id)
     return SessionMemoryResponse(session_id=session_id, messages=[])
