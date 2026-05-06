@@ -59,12 +59,16 @@ function App() {
   const [livekitConnected, setLivekitConnected] = React.useState(false);
   const [livekitRoomName, setLivekitRoomName] = React.useState("");
   const [livekitIdentity, setLivekitIdentity] = React.useState("");
+  const [selectedMode, setSelectedMode] = React.useState(
+    HTTP_FALLBACK_ENABLED ? "http" : "livekit",
+  );
   const [lastResponse, setLastResponse] = React.useState(null);
   const [error, setError] = React.useState("");
   const [activeApiBaseUrl] = React.useState(API_LABEL);
+  const isHttpMode = selectedMode === "http" && HTTP_FALLBACK_ENABLED;
   const connectionModeLabel = livekitConnected
     ? "LiveKit room"
-    : HTTP_FALLBACK_ENABLED
+    : isHttpMode
       ? "HTTP fallback"
       : "Room only";
   const audioRef = React.useRef(null);
@@ -115,7 +119,7 @@ function App() {
     };
   }, [mediaStream]);
 
-  const isRecording = status === "listening" && !livekitConnected;
+  const isRecording = status === "listening" && !livekitConnected && isHttpMode;
 
   function getLocalMicTrack() {
     return mediaStream?.getAudioTracks?.()[0] || null;
@@ -312,7 +316,7 @@ function App() {
   }
 
   function stopRecording() {
-    if (statusRef.current !== "listening" || livekitConnected || !HTTP_FALLBACK_ENABLED) {
+    if (statusRef.current !== "listening" || livekitConnected || !isHttpMode) {
       return;
     }
     cleanupRecorder();
@@ -412,7 +416,7 @@ function App() {
   }
 
   async function interruptSession() {
-    if (livekitConnected || !HTTP_FALLBACK_ENABLED) {
+    if (livekitConnected || !isHttpMode) {
       return;
     }
     try {
@@ -423,7 +427,7 @@ function App() {
   }
 
   async function submitRecording() {
-    if (!HTTP_FALLBACK_ENABLED) {
+    if (!isHttpMode) {
       logAppEvent("warn", "HTTP fallback is disabled; skipping audio upload", { sessionId });
       return;
     }
@@ -481,7 +485,7 @@ function App() {
 
   async function interruptPlayback(options = {}) {
     requestControllerRef.current?.abort();
-    if (!livekitConnected && HTTP_FALLBACK_ENABLED) {
+    if (!livekitConnected && isHttpMode) {
       void interruptSession();
     }
     if (audioRef.current) {
@@ -497,7 +501,7 @@ function App() {
       return;
     }
 
-    if (!HTTP_FALLBACK_ENABLED) {
+    if (!isHttpMode) {
       setStatus("idle");
       return;
     }
@@ -530,11 +534,11 @@ function App() {
         path: "Path: Browser mic -> LiveKit -> worker agent -> LiveKit -> audio",
       }
     : {
-        mode: HTTP_FALLBACK_ENABLED ? "HTTP fallback" : "Room only",
-        agent: HTTP_FALLBACK_ENABLED
+        mode: isHttpMode ? "HTTP fallback" : "Room only",
+        agent: isHttpMode
           ? "Agent: none (backend orchestrator handles STT/LLM/TTS)"
           : "Agent: LiveKit worker (waiting to connect to room)",
-        path: HTTP_FALLBACK_ENABLED
+        path: isHttpMode
           ? "Path: Browser WAV -> POST /voice/respond -> MP3 playback"
           : "Path: Browser mic -> LiveKit room -> worker agent -> audio",
       };
@@ -568,6 +572,31 @@ function App() {
             <StatusBadge status={status} />
           </div>
 
+          <div className="mode-switch" role="group" aria-label="Connection mode">
+            <button
+              type="button"
+              className={`mode-switch-button ${selectedMode === "livekit" ? "mode-switch-button--active" : ""}`}
+              onClick={() => setSelectedMode("livekit")}
+              disabled={status === "connecting" || status === "processing" || livekitConnected}
+            >
+              LiveKit room
+            </button>
+            <button
+              type="button"
+              className={`mode-switch-button ${selectedMode === "http" ? "mode-switch-button--active" : ""}`}
+              onClick={() => setSelectedMode("http")}
+              disabled={
+                !HTTP_FALLBACK_ENABLED ||
+                status === "connecting" ||
+                status === "processing" ||
+                livekitConnected
+              }
+              title={!HTTP_FALLBACK_ENABLED ? "HTTP fallback is disabled by configuration" : "HTTP fallback mode"}
+            >
+              HTTP fallback
+            </button>
+          </div>
+
           <div className="button-row">
             <button type="button" className="icon-button" onClick={connectMicrophone} title="Connect microphone">
               <PhoneCall size={20} />
@@ -584,7 +613,7 @@ function App() {
                   }
                   return;
                 }
-                if (!HTTP_FALLBACK_ENABLED) {
+                if (!isHttpMode) {
                   connectMicrophone().catch((err) => {
                     setError(err instanceof Error ? err.message : "Could not connect to LiveKit");
                     setStatus("error");
@@ -607,7 +636,7 @@ function App() {
               disabled={status === "connecting" || status === "processing"}
             >
               {livekitConnected ? (getLocalMicTrack()?.enabled === false ? <MicOff size={18} /> : <Mic size={18} />) : isRecording ? <Square size={18} /> : <Mic size={18} />}
-              {livekitConnected ? (getLocalMicTrack()?.enabled === false ? "Unmute" : "Mute") : HTTP_FALLBACK_ENABLED ? (isRecording ? "Stop" : "Speak") : "Connect"}
+              {livekitConnected ? (getLocalMicTrack()?.enabled === false ? "Unmute" : "Mute") : isHttpMode ? (isRecording ? "Stop" : "Speak") : "Connect"}
             </button>
             <button type="button" className="icon-button" onClick={() => interruptPlayback()} title="Interrupt playback">
               <MicOff size={20} />
@@ -624,7 +653,7 @@ function App() {
 
           <div className="transcript-panel connection-panel">
             <p className="label">Connection Type</p>
-            <p className="connection-mode">{livekitConnected ? connectionDetails.mode : HTTP_FALLBACK_ENABLED ? connectionDetails.mode : "Room only"}</p>
+            <p className="connection-mode">{connectionDetails.mode}</p>
             <p>{connectionDetails.agent}</p>
             <p>{connectionDetails.path}</p>
           </div>
@@ -663,7 +692,7 @@ function App() {
             setStatus(getLocalMicTrack()?.enabled === false ? "idle" : "listening");
             return;
           }
-          if (!HTTP_FALLBACK_ENABLED) {
+          if (!isHttpMode) {
             setStatus("idle");
             return;
           }
