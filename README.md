@@ -65,6 +65,7 @@ Notes:
 - Ensure `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` match your LiveKit instance.
 - The local LiveKit server uses `localkey` and a 32-character secret.
 - If you access the browser from another machine on the LAN, set `LIVEKIT_NODE_IP` to the host's reachable LAN IP instead of `127.0.0.1`.
+- To run room-only mode, set `HTTP_FALLBACK_ENABLED=false` in the backend env and `VITE_HTTP_FALLBACK_ENABLED=false` in the frontend env.
 
 5. Frontend (in another terminal):
 

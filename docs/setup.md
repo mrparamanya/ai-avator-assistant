@@ -20,6 +20,7 @@ Required for LiveKit room tokens:
 - `LIVEKIT_URL`
 - `LIVEKIT_API_KEY`
 - `LIVEKIT_API_SECRET`
+- `HTTP_FALLBACK_ENABLED` (`true` by default; set to `false` for room-only mode)
 
 Local LiveKit worker and room flow:
 
@@ -78,6 +79,7 @@ The frontend reads:
 - `VITE_API_BASE_URL`, default `http://localhost:8000`
 - When using Vite dev, blank `VITE_API_BASE_URL` uses the `/api` proxy to backend port `8000`
 - `VITE_LIVEKIT_URL`, reserved for the LiveKit room UI
+- `VITE_HTTP_FALLBACK_ENABLED`, default `true`; set to `false` to force LiveKit room-only mode in the browser
 
 The backend reads:
 

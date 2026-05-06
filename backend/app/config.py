@@ -41,6 +41,7 @@ class Settings:
     livekit_url: str = os.getenv("LIVEKIT_URL", "")
     livekit_api_key: str = os.getenv("LIVEKIT_API_KEY", "")
     livekit_api_secret: str = os.getenv("LIVEKIT_API_SECRET", "")
+    http_fallback_enabled: bool = os.getenv("HTTP_FALLBACK_ENABLED", "true").lower() == "true"
     groq_base_url: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
     groq_model: str = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
@@ -68,6 +69,10 @@ class Settings:
     @property
     def livekit_is_configured(self) -> bool:
         return bool(self.livekit_url and self.livekit_api_key and self.livekit_api_secret)
+
+    @property
+    def room_only_mode(self) -> bool:
+        return self.livekit_is_configured and not self.http_fallback_enabled
 
     @property
     def groq_is_configured(self) -> bool:

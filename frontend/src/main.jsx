@@ -7,6 +7,7 @@ import "./styles.css";
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api";
 const API_LABEL =
   import.meta.env.VITE_API_BASE_URL || `${window.location.origin}/api (proxied to :8000 in dev)`;
+const HTTP_FALLBACK_ENABLED = import.meta.env.VITE_HTTP_FALLBACK_ENABLED !== "false";
 
 const STATUS_LABELS = {
   idle: "Idle",
@@ -61,6 +62,11 @@ function App() {
   const [lastResponse, setLastResponse] = React.useState(null);
   const [error, setError] = React.useState("");
   const [activeApiBaseUrl] = React.useState(API_LABEL);
+  const connectionModeLabel = livekitConnected
+    ? "LiveKit room"
+    : HTTP_FALLBACK_ENABLED
+      ? "HTTP fallback"
+      : "Room only";
   const audioRef = React.useRef(null);
   const roomRef = React.useRef(null);
   const remoteAudioTrackRef = React.useRef(null);
@@ -137,7 +143,7 @@ function App() {
       roomRef.current = null;
     }
     if (!options.silent) {
-      logAppEvent("info", "Connection mode reset to HTTP fallback", {
+      logAppEvent("info", HTTP_FALLBACK_ENABLED ? "Connection mode reset to HTTP fallback" : "Connection mode reset to room-only", {
         sessionId,
       });
     }
@@ -255,7 +261,7 @@ function App() {
       mediaStream?.getTracks().forEach((track) => track.stop());
       disconnectLiveKitRoom({ skipDisconnect: true });
       setMediaStream(null);
-      logAppEvent("warn", "LiveKit connection failed, falling back to HTTP mode", {
+      logAppEvent("warn", HTTP_FALLBACK_ENABLED ? "LiveKit connection failed, falling back to HTTP mode" : "LiveKit connection failed in room-only mode", {
         sessionId,
         reason: err instanceof Error ? err.message : String(err),
       });
@@ -306,7 +312,7 @@ function App() {
   }
 
   function stopRecording() {
-    if (statusRef.current !== "listening" || livekitConnected) {
+    if (statusRef.current !== "listening" || livekitConnected || !HTTP_FALLBACK_ENABLED) {
       return;
     }
     cleanupRecorder();
@@ -406,7 +412,7 @@ function App() {
   }
 
   async function interruptSession() {
-    if (livekitConnected) {
+    if (livekitConnected || !HTTP_FALLBACK_ENABLED) {
       return;
     }
     try {
@@ -417,6 +423,11 @@ function App() {
   }
 
   async function submitRecording() {
+    if (!HTTP_FALLBACK_ENABLED) {
+      logAppEvent("warn", "HTTP fallback is disabled; skipping audio upload", { sessionId });
+      return;
+    }
+
     setStatus("processing");
     setError("");
 
@@ -470,7 +481,7 @@ function App() {
 
   async function interruptPlayback(options = {}) {
     requestControllerRef.current?.abort();
-    if (!livekitConnected) {
+    if (!livekitConnected && HTTP_FALLBACK_ENABLED) {
       void interruptSession();
     }
     if (audioRef.current) {
@@ -483,6 +494,11 @@ function App() {
         localAudioTrack.enabled = true;
       }
       setStatus(localAudioTrack?.enabled === false ? "idle" : "listening");
+      return;
+    }
+
+    if (!HTTP_FALLBACK_ENABLED) {
+      setStatus("idle");
       return;
     }
 
@@ -514,9 +530,13 @@ function App() {
         path: "Path: Browser mic -> LiveKit -> worker agent -> LiveKit -> audio",
       }
     : {
-        mode: "HTTP fallback",
-        agent: "Agent: none (backend orchestrator handles STT/LLM/TTS)",
-        path: "Path: Browser WAV -> POST /voice/respond -> MP3 playback",
+        mode: HTTP_FALLBACK_ENABLED ? "HTTP fallback" : "Room only",
+        agent: HTTP_FALLBACK_ENABLED
+          ? "Agent: none (backend orchestrator handles STT/LLM/TTS)"
+          : "Agent: LiveKit worker (waiting to connect to room)",
+        path: HTTP_FALLBACK_ENABLED
+          ? "Path: Browser WAV -> POST /voice/respond -> MP3 playback"
+          : "Path: Browser mic -> LiveKit room -> worker agent -> audio",
       };
 
   return (
@@ -564,6 +584,13 @@ function App() {
                   }
                   return;
                 }
+                if (!HTTP_FALLBACK_ENABLED) {
+                  connectMicrophone().catch((err) => {
+                    setError(err instanceof Error ? err.message : "Could not connect to LiveKit");
+                    setStatus("error");
+                  });
+                  return;
+                }
                 if (status === "speaking") {
                   interruptPlayback({ restartListening: true });
                   return;
@@ -580,7 +607,7 @@ function App() {
               disabled={status === "connecting" || status === "processing"}
             >
               {livekitConnected ? (getLocalMicTrack()?.enabled === false ? <MicOff size={18} /> : <Mic size={18} />) : isRecording ? <Square size={18} /> : <Mic size={18} />}
-              {livekitConnected ? (getLocalMicTrack()?.enabled === false ? "Unmute" : "Mute") : isRecording ? "Stop" : "Speak"}
+              {livekitConnected ? (getLocalMicTrack()?.enabled === false ? "Unmute" : "Mute") : HTTP_FALLBACK_ENABLED ? (isRecording ? "Stop" : "Speak") : "Connect"}
             </button>
             <button type="button" className="icon-button" onClick={() => interruptPlayback()} title="Interrupt playback">
               <MicOff size={20} />
@@ -592,12 +619,12 @@ function App() {
 
           <div className="state-grid">
             <Metric icon={<Radio size={17} />} label="Session" value={sessionId.slice(0, 8)} />
-            <Metric icon={<Volume2 size={17} />} label="Mode" value={livekitConnected ? "LiveKit" : lastResponse?.selected_voice || "HTTP fallback"} />
+            <Metric icon={<Volume2 size={17} />} label="Mode" value={connectionModeLabel} />
           </div>
 
           <div className="transcript-panel connection-panel">
             <p className="label">Connection Type</p>
-            <p className="connection-mode">{connectionDetails.mode}</p>
+            <p className="connection-mode">{livekitConnected ? connectionDetails.mode : HTTP_FALLBACK_ENABLED ? connectionDetails.mode : "Room only"}</p>
             <p>{connectionDetails.agent}</p>
             <p>{connectionDetails.path}</p>
           </div>
@@ -634,6 +661,10 @@ function App() {
         onEnded={() => {
           if (livekitConnected) {
             setStatus(getLocalMicTrack()?.enabled === false ? "idle" : "listening");
+            return;
+          }
+          if (!HTTP_FALLBACK_ENABLED) {
+            setStatus("idle");
             return;
           }
           setStatus("idle");

@@ -27,6 +27,7 @@ async def health(settings: Settings = Depends(get_settings)) -> HealthResponse:
     return HealthResponse(
         status="ok",
         livekit_configured=settings.livekit_is_configured,
+        http_fallback_enabled=settings.http_fallback_enabled,
         groq_configured=settings.groq_is_configured,
         stt_provider=settings.stt_provider,
         tts_provider=settings.tts_provider,

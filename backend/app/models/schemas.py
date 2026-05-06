@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 class HealthResponse(BaseModel):
     status: str
     livekit_configured: bool
+    http_fallback_enabled: bool
     groq_configured: bool
     stt_provider: str
     tts_provider: str
