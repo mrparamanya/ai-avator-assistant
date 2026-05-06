@@ -265,6 +265,24 @@ h1 {
   padding: 16px;
 }
 
+.connection-panel {
+  min-height: 102px;
+}
+
+.connection-panel p:not(.label) {
+  margin: 0 0 8px;
+  line-height: 1.4;
+}
+
+.connection-panel p:not(.label):last-child {
+  margin-bottom: 0;
+}
+
+.connection-mode {
+  font-weight: 800;
+  color: #17202a;
+}
+
 .api-line {
   min-height: 38px;
   padding: 9px 12px;

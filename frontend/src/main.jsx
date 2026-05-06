@@ -468,6 +468,18 @@ function App() {
     setLastResponse(null);
   }
 
+  const connectionDetails = livekitConnected
+    ? {
+        mode: "LiveKit room",
+        agent: `Agent: LiveKit worker (room ${livekitRoomName || sessionId.slice(0, 8)})`,
+        path: "Path: Browser mic -> LiveKit -> worker agent -> LiveKit -> audio",
+      }
+    : {
+        mode: "HTTP fallback",
+        agent: "Agent: none (backend orchestrator handles STT/LLM/TTS)",
+        path: "Path: Browser WAV -> POST /voice/respond -> MP3 playback",
+      };
+
   return (
     <main className="app-shell">
       <section className="workspace">
@@ -542,6 +554,13 @@ function App() {
           <div className="state-grid">
             <Metric icon={<Radio size={17} />} label="Session" value={sessionId.slice(0, 8)} />
             <Metric icon={<Volume2 size={17} />} label="Mode" value={livekitConnected ? "LiveKit" : lastResponse?.selected_voice || "HTTP fallback"} />
+          </div>
+
+          <div className="transcript-panel connection-panel">
+            <p className="label">Connection Type</p>
+            <p className="connection-mode">{connectionDetails.mode}</p>
+            <p>{connectionDetails.agent}</p>
+            <p>{connectionDetails.path}</p>
           </div>
 
           {livekitConnected ? (
