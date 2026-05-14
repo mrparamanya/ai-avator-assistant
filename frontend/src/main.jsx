@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { Mic, MicOff, PhoneCall, PhoneOff, Radio, Square, Volume2 } from "lucide-react";
-import { ConnectionState, Room, RoomEvent } from "livekit-client";
+import { ConnectionState, Room, RoomEvent, Track, createLocalAudioTrack } from "livekit-client";
 import "./styles.css";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api";
@@ -26,6 +26,8 @@ const VAD_CONFIG = {
   silenceMs: 700,
   minPeakLevel: 0.02,
 };
+
+const DIRECT_CAPTURE_MAX_MS = 12000;
 
 function logAppEvent(level, message, details = {}) {
   const payload = Object.keys(details).length ? details : undefined;
@@ -59,13 +61,12 @@ function App() {
   const [livekitConnected, setLivekitConnected] = React.useState(false);
   const [livekitRoomName, setLivekitRoomName] = React.useState("");
   const [livekitIdentity, setLivekitIdentity] = React.useState("");
-  const [selectedMode, setSelectedMode] = React.useState(
-    HTTP_FALLBACK_ENABLED ? "http" : "livekit",
-  );
+  const [selectedMode, setSelectedMode] = React.useState("livekit");
   const [httpFallbackEnabled, setHttpFallbackEnabled] = React.useState(HTTP_FALLBACK_ENABLED);
   const [modeSyncPending, setModeSyncPending] = React.useState(false);
   const [lastResponse, setLastResponse] = React.useState(null);
   const [error, setError] = React.useState("");
+  const [captureMode, setCaptureMode] = React.useState("vad");
   const [activeApiBaseUrl] = React.useState(API_LABEL);
   const isHttpMode = selectedMode === "http";
   const connectionModeLabel = livekitConnected
@@ -76,13 +77,18 @@ function App() {
   const audioRef = React.useRef(null);
   const roomRef = React.useRef(null);
   const remoteAudioTrackRef = React.useRef(null);
+  const livekitLocalTrackRef = React.useRef(null);
   const audioContextRef = React.useRef(null);
   const monitorContextRef = React.useRef(null);
   const monitorFrameRef = React.useRef(0);
   const monitorSpeakingSinceRef = React.useRef(0);
+  const monitorLogRef = React.useRef(0);
+  const monitorLabelRef = React.useRef("");
+  const monitorSilentSinceRef = React.useRef(0);
   const recorderNodeRef = React.useRef(null);
   const sourceRef = React.useRef(null);
   const silenceGainRef = React.useRef(null);
+  const directCaptureTimerRef = React.useRef(0);
   const recordedBuffersRef = React.useRef([]);
   const sampleRateRef = React.useRef(44100);
   const speechStartedAtRef = React.useRef(0);
@@ -115,6 +121,7 @@ function App() {
     return () => {
       stopVadMonitor();
       cleanupRecorder();
+      cleanupDirectRecorder();
       disconnectLiveKitRoom();
       requestControllerRef.current?.abort();
       mediaStream?.getTracks().forEach((track) => track.stop());
@@ -124,7 +131,7 @@ function App() {
   const isRecording = status === "listening" && !livekitConnected && isHttpMode;
 
   function getLocalMicTrack() {
-    return mediaStream?.getAudioTracks?.()[0] || null;
+    return livekitLocalTrackRef.current?.mediaStreamTrack || mediaStream?.getAudioTracks?.()[0] || null;
   }
 
   function clearRemoteAudioElement() {
@@ -141,7 +148,86 @@ function App() {
     audioRef.current.load();
   }
 
+  function isRemoteAudioPlaying() {
+    return Boolean(
+      livekitConnected &&
+      remoteAudioTrackRef.current &&
+      audioRef.current &&
+      !audioRef.current.paused &&
+      !audioRef.current.ended,
+    );
+  }
+
+  function attachRemoteAudioTrack(track, participant) {
+    if (!audioRef.current || track.kind !== "audio") {
+      return;
+    }
+    if (remoteAudioTrackRef.current) {
+      remoteAudioTrackRef.current.detach(audioRef.current);
+    }
+    remoteAudioTrackRef.current = track;
+    audioRef.current.muted = false;
+    audioRef.current.volume = 1;
+    track.attach(audioRef.current);
+    const playAttempt = audioRef.current.play();
+    if (playAttempt?.catch) {
+      playAttempt.catch((err) => {
+        logAppEvent("warn", "Remote audio autoplay failed", {
+          participant: participant?.identity,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
+    logAppEvent("info", "Attached remote audio track", {
+      participant: participant?.identity,
+      trackSid: track.sid,
+    });
+  }
+
+  function ensureRemoteAudioSubscription(publication, participant) {
+    if (!publication || participant?.isLocal) {
+      return;
+    }
+    if (publication.kind !== "audio") {
+      return;
+    }
+
+    logAppEvent("info", "Remote audio publication discovered", {
+      participant: participant?.identity,
+      trackName: publication.trackName,
+      trackSid: publication.trackSid,
+      isSubscribed: publication.isSubscribed,
+      isMuted: publication.isMuted,
+    });
+
+    if (publication.track) {
+      attachRemoteAudioTrack(publication.track, participant);
+      return;
+    }
+
+    if (!publication.isSubscribed && typeof publication.setSubscribed === "function") {
+      publication.setSubscribed(true);
+      logAppEvent("info", "Requested subscription for remote audio publication", {
+        participant: participant?.identity,
+        trackSid: publication.trackSid,
+      });
+    }
+  }
+
+  function cleanupDirectRecorder() {
+    if (directCaptureTimerRef.current) {
+      window.clearTimeout(directCaptureTimerRef.current);
+      directCaptureTimerRef.current = 0;
+    }
+  }
+
   function disconnectLiveKitRoom(options = {}) {
+    const localTrack = livekitLocalTrackRef.current;
+    if (localTrack) {
+      roomRef.current?.localParticipant?.unpublishTrack(localTrack);
+      localTrack.stop();
+      livekitLocalTrackRef.current = null;
+    }
     if (roomRef.current) {
       if (!options.skipDisconnect) {
         roomRef.current.disconnect();
@@ -164,9 +250,20 @@ function App() {
     setStatus("connecting");
     try {
       unlockAudio();
-      const stream = await getVoiceStream();
+      const localTrack = await createLocalAudioTrack({
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      });
+      localTrack.mediaStreamTrack.enabled = true;
+      logAppEvent("info", "Local mic track state", {
+        enabled: localTrack.mediaStreamTrack.enabled,
+        readyState: localTrack.mediaStreamTrack.readyState,
+      });
+      livekitLocalTrackRef.current = localTrack;
+      const stream = new MediaStream([localTrack.mediaStreamTrack]);
       setMediaStream(stream);
-      startVadMonitor(stream);
+      startVadMonitor(stream, { logLabel: "livekit" });
 
       const tokenResponse = await fetch(`${API_BASE_URL}/livekit/token`, {
         method: "POST",
@@ -204,17 +301,40 @@ function App() {
         }
       });
 
-      room.on(RoomEvent.TrackSubscribed, (track) => {
+      room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+        logAppEvent("info", `Track subscribed - kind: ${track.kind}, participant: ${participant?.identity}, isLocal: ${participant?.isLocal}`);
+
         if (track.kind !== "audio" || !audioRef.current) {
           return;
         }
-        if (remoteAudioTrackRef.current) {
-          remoteAudioTrackRef.current.detach(audioRef.current);
+
+        if (participant?.isLocal) {
+          logAppEvent("info", "Skipping local participant audio track");
+          return;
         }
-        remoteAudioTrackRef.current = track;
-        track.attach(audioRef.current);
-        audioRef.current.play().catch(() => {});
-        setStatus("speaking");
+        attachRemoteAudioTrack(track, participant);
+        setStatus(getLocalMicTrack()?.enabled === false ? "idle" : "listening");
+      });
+
+      room.on(RoomEvent.TrackPublished, (publication, participant) => {
+        logAppEvent("info", "Track published event received", {
+          participant: participant?.identity,
+          isLocal: participant?.isLocal,
+          kind: publication?.kind,
+          trackName: publication?.trackName,
+          trackSid: publication?.trackSid,
+        });
+        ensureRemoteAudioSubscription(publication, participant);
+      });
+
+      room.on(RoomEvent.ParticipantConnected, (participant) => {
+        logAppEvent("info", "Remote participant connected", {
+          participant: participant?.identity,
+          trackCount: participant?.trackPublications?.size || 0,
+        });
+        participant.trackPublications.forEach((publication) => {
+          ensureRemoteAudioSubscription(publication, participant);
+        });
       });
 
       room.on(RoomEvent.TrackUnsubscribed, (track) => {
@@ -222,6 +342,19 @@ function App() {
           clearRemoteAudioElement();
           setStatus(getLocalMicTrack()?.enabled === false ? "idle" : "listening");
         }
+      });
+
+      room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+        const remoteParticipantSpeaking = speakers.some((participant) => !participant?.isLocal);
+        if (remoteParticipantSpeaking) {
+          setStatus("speaking");
+          return;
+        }
+        if (isRemoteAudioPlaying()) {
+          setStatus("speaking");
+          return;
+        }
+        setStatus(getLocalMicTrack()?.enabled === false ? "idle" : "listening");
       });
 
       room.on(RoomEvent.Disconnected, () => {
@@ -232,17 +365,23 @@ function App() {
       });
 
       await room.connect(tokenPayload.url, tokenPayload.token, { autoSubscribe: true });
-      const localAudioTrack = stream.getAudioTracks()[0];
-      if (!localAudioTrack) {
-        throw new Error("No microphone track was found after opening the microphone.");
-      }
-
-      await room.localParticipant.publishTrack(localAudioTrack, {
+      await room.localParticipant.publishTrack(localTrack, {
         name: "browser-mic",
+        source: Track.Source.Microphone,
+      });
+      room.remoteParticipants.forEach((participant) => {
+        participant.trackPublications.forEach((publication) => {
+          ensureRemoteAudioSubscription(publication, participant);
+        });
+      });
+      logAppEvent("info", "Published local microphone track", {
+        sessionId,
+        source: String(localTrack.source),
       });
 
       roomRef.current = room;
       setLivekitConnected(true);
+      setSelectedMode("livekit");
       setLivekitRoomName(tokenPayload.room_name || sessionId);
       setLivekitIdentity(tokenPayload.identity || `user-${sessionId.slice(0, 8)}`);
       logAppEvent("info", "LiveKit room connected", {
@@ -267,7 +406,7 @@ function App() {
       mediaStream?.getTracks().forEach((track) => track.stop());
       disconnectLiveKitRoom({ skipDisconnect: true });
       setMediaStream(null);
-      logAppEvent("warn", httpFallbackEnabled ? "LiveKit connection failed, falling back to HTTP mode" : "LiveKit connection failed in room-only mode", {
+      logAppEvent("warn", "LiveKit connection failed", {
         sessionId,
         reason: err instanceof Error ? err.message : String(err),
       });
@@ -283,7 +422,7 @@ function App() {
 
     const stream = mediaStream || (await getVoiceStream());
     setMediaStream(stream);
-    startVadMonitor(stream);
+    startVadMonitor(stream, { logLabel: "http" });
     recordedBuffersRef.current = [];
     speechStartedAtRef.current = 0;
     lastSpeechAtRef.current = 0;
@@ -317,12 +456,106 @@ function App() {
     setStatus("listening");
   }
 
+  async function startDirectRecording() {
+    if (statusRef.current === "listening" || statusRef.current === "processing") {
+      return;
+    }
+
+    const stream = mediaStream || (await getVoiceStream());
+    setMediaStream(stream);
+    cleanupRecorder();
+    cleanupDirectRecorder();
+    setError("");
+    recordedBuffersRef.current = [];
+    speechStartedAtRef.current = 0;
+    lastSpeechAtRef.current = 0;
+    peakLevelRef.current = 0;
+
+    const audioContext = new AudioContext();
+    await audioContext.audioWorklet.addModule("/pcm-recorder-worklet.js");
+
+    const source = audioContext.createMediaStreamSource(stream);
+    const recorderNode = new AudioWorkletNode(audioContext, "pcm-recorder");
+    const silenceGain = audioContext.createGain();
+
+    sampleRateRef.current = audioContext.sampleRate;
+    silenceGain.gain.value = 0;
+    recorderNode.port.onmessage = (event) => {
+      if (event.data?.type === "audio") {
+        recordedBuffersRef.current.push(event.data.samples);
+      }
+    };
+
+    source.connect(recorderNode);
+    recorderNode.connect(silenceGain);
+    silenceGain.connect(audioContext.destination);
+    audioContextRef.current = audioContext;
+    sourceRef.current = source;
+    recorderNodeRef.current = recorderNode;
+    silenceGainRef.current = silenceGain;
+    setStatus("listening");
+    directCaptureTimerRef.current = window.setTimeout(() => {
+      void stopDirectRecording();
+    }, DIRECT_CAPTURE_MAX_MS);
+  }
+
+  async function stopDirectRecording() {
+    if (statusRef.current !== "listening" || livekitConnected || !isHttpMode || captureMode !== "direct") {
+      return;
+    }
+    cleanupDirectRecorder();
+    cleanupRecorder();
+    await submitRecording();
+  }
+
   function stopRecording() {
     if (statusRef.current !== "listening" || livekitConnected || !isHttpMode) {
       return;
     }
     cleanupRecorder();
     submitRecording();
+  }
+
+  async function submitDirectRecording(blob) {
+    setStatus("processing");
+    setError("");
+
+    logAppEvent("info", "Submitting direct voice capture", {
+      sessionId,
+      size: blob.size,
+      type: blob.type,
+      endpoint: `${API_BASE_URL}/voice/respond`,
+    });
+
+    const audioBlob = blob.type.startsWith("audio/wav") ? blob : blob;
+    const formData = new FormData();
+    formData.append("audio", audioBlob, blob.type.includes("webm") ? "voice.webm" : "voice.wav");
+    formData.append("session_id", sessionId);
+
+    try {
+      requestControllerRef.current = new AbortController();
+      const response = await postVoiceRequest(formData, requestControllerRef.current.signal);
+      const payload = await response.json();
+      setLastResponse(payload);
+      if (payload.interrupted) {
+        setStatus("idle");
+        return;
+      }
+      setStatus("speaking");
+      if (audioRef.current) {
+        audioRef.current.src = resolveAudioUrl(payload.audio_url);
+        await audioRef.current.play();
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setStatus("idle");
+        return;
+      }
+      setError(err instanceof Error ? err.message : "Request failed");
+      setStatus("error");
+    } finally {
+      requestControllerRef.current = null;
+    }
   }
 
   function cleanupRecorder() {
@@ -363,10 +596,18 @@ function App() {
     }
   }
 
-  function startVadMonitor(stream) {
+  function startVadMonitor(stream, options = {}) {
     if (monitorContextRef.current) {
+      if (options.logLabel) {
+        monitorLabelRef.current = options.logLabel;
+        logAppEvent("info", "Mic monitor updated", { label: monitorLabelRef.current });
+      }
       return;
     }
+
+    monitorLabelRef.current = options.logLabel || "";
+    monitorLogRef.current = 0;
+    logAppEvent("info", "Mic monitor started", { label: monitorLabelRef.current });
 
     const monitorContext = new AudioContext();
     const analyser = monitorContext.createAnalyser();
@@ -391,6 +632,31 @@ function App() {
       }
       const rms = Math.sqrt(sum / samples.length);
       const now = performance.now();
+      const localTrack = getLocalMicTrack();
+
+      if (monitorLabelRef.current && now - monitorLogRef.current >= 1000) {
+        monitorLogRef.current = now;
+        logAppEvent("info", "Mic level", {
+          label: monitorLabelRef.current,
+          rms: Number(rms.toFixed(4)),
+          enabled: localTrack?.enabled,
+          muted: localTrack?.muted,
+          readyState: localTrack?.readyState,
+        });
+      }
+
+      if (monitorLabelRef.current === "livekit" && rms < 0.0005) {
+        monitorSilentSinceRef.current ||= now;
+        if (now - monitorSilentSinceRef.current >= 5000 && now - monitorLogRef.current < 80) {
+          logAppEvent("warn", "Local microphone is publishing silence", {
+            enabled: localTrack?.enabled,
+            muted: localTrack?.muted,
+            readyState: localTrack?.readyState,
+          });
+        }
+      } else {
+        monitorSilentSinceRef.current = 0;
+      }
 
       if (statusRef.current === "speaking" && rms >= VAD_CONFIG.speechThreshold) {
         monitorSpeakingSinceRef.current ||= now;
@@ -415,6 +681,9 @@ function App() {
     void monitorContextRef.current?.close();
     monitorContextRef.current = null;
     monitorSpeakingSinceRef.current = 0;
+    monitorLabelRef.current = "";
+    monitorLogRef.current = 0;
+    monitorSilentSinceRef.current = 0;
   }
 
   async function interruptSession() {
@@ -487,6 +756,7 @@ function App() {
 
   async function interruptPlayback(options = {}) {
     requestControllerRef.current?.abort();
+    cleanupDirectRecorder();
     if (!livekitConnected && isHttpMode) {
       void interruptSession();
     }
@@ -524,6 +794,7 @@ function App() {
     mediaStream?.getTracks().forEach((track) => track.stop());
     interruptPlayback();
     stopVadMonitor();
+    cleanupDirectRecorder();
     disconnectLiveKitRoom();
     setMediaStream(null);
     setLastResponse(null);
@@ -669,6 +940,27 @@ function App() {
             </button>
           </div>
 
+          {isHttpMode ? (
+            <div className="mode-switch" role="group" aria-label="Capture mode">
+              <button
+                type="button"
+                className={`mode-switch-button ${captureMode === "vad" ? "mode-switch-button--active" : ""}`}
+                onClick={() => setCaptureMode("vad")}
+                disabled={status === "connecting" || status === "processing" || livekitConnected}
+              >
+                VAD capture
+              </button>
+              <button
+                type="button"
+                className={`mode-switch-button ${captureMode === "direct" ? "mode-switch-button--active" : ""}`}
+                onClick={() => setCaptureMode("direct")}
+                disabled={status === "connecting" || status === "processing" || livekitConnected}
+              >
+                Direct voice fallback
+              </button>
+            </div>
+          ) : null}
+
           <div className="button-row">
             <button type="button" className="icon-button" onClick={connectMicrophone} title="Connect microphone">
               <PhoneCall size={20} />
@@ -679,9 +971,12 @@ function App() {
               onClick={() => {
                 if (livekitConnected) {
                   const localAudioTrack = getLocalMicTrack();
-                  if (localAudioTrack) {
-                    localAudioTrack.enabled = !localAudioTrack.enabled;
-                    setStatus(localAudioTrack.enabled ? "listening" : "idle");
+                  if (localAudioTrack?.enabled === false) {
+                    localAudioTrack.enabled = true;
+                    logAppEvent("info", "Local microphone unmuted", {
+                      readyState: localAudioTrack.readyState,
+                    });
+                    setStatus("listening");
                   }
                   return;
                 }
@@ -696,6 +991,17 @@ function App() {
                   interruptPlayback({ restartListening: true });
                   return;
                 }
+                if (isHttpMode && captureMode === "direct") {
+                  if (statusRef.current === "listening") {
+                    stopDirectRecording();
+                    return;
+                  }
+                  startDirectRecording().catch((err) => {
+                    setError(err instanceof Error ? err.message : "Could not start direct capture");
+                    setStatus("error");
+                  });
+                  return;
+                }
                 if (isRecording) {
                   stopRecording();
                   return;
@@ -708,7 +1014,13 @@ function App() {
               disabled={status === "connecting" || status === "processing"}
             >
               {livekitConnected ? (getLocalMicTrack()?.enabled === false ? <MicOff size={18} /> : <Mic size={18} />) : isRecording ? <Square size={18} /> : <Mic size={18} />}
-              {livekitConnected ? (getLocalMicTrack()?.enabled === false ? "Unmute" : "Mute") : isHttpMode ? (isRecording ? "Stop" : "Speak") : "Connect"}
+              {livekitConnected
+                ? (getLocalMicTrack()?.enabled === false ? "Unmute" : "Listening")
+                : isHttpMode
+                  ? captureMode === "direct"
+                    ? (status === "listening" ? "Stop Voice" : "Talk")
+                    : (isRecording ? "Stop" : "Speak")
+                  : "Connect"}
             </button>
             <button type="button" className="icon-button" onClick={() => interruptPlayback()} title="Interrupt playback">
               <MicOff size={20} />
@@ -758,6 +1070,36 @@ function App() {
       <audio
         ref={audioRef}
         autoPlay
+        playsInline
+        onPlay={() => {
+          logAppEvent("info", "Audio element started playback", {
+            livekitConnected,
+          });
+          if (livekitConnected) {
+            setStatus("speaking");
+            return;
+          }
+          setStatus("speaking");
+        }}
+        onPause={() => {
+          if (livekitConnected) {
+            if (isRemoteAudioPlaying()) {
+              setStatus("speaking");
+              return;
+            }
+            setStatus(getLocalMicTrack()?.enabled === false ? "idle" : "listening");
+          }
+        }}
+        onPlaying={() => {
+          logAppEvent("info", "Audio element confirmed playing", {
+            livekitConnected,
+            muted: audioRef.current?.muted,
+            volume: audioRef.current?.volume,
+          });
+          if (livekitConnected) {
+            setStatus("speaking");
+          }
+        }}
         onEnded={() => {
           if (livekitConnected) {
             setStatus(getLocalMicTrack()?.enabled === false ? "idle" : "listening");
@@ -774,6 +1116,13 @@ function App() {
               setStatus("error");
             });
           }
+        }}
+        onError={() => {
+          const mediaError = audioRef.current?.error;
+          logAppEvent("error", "Audio element error", {
+            code: mediaError?.code,
+            message: mediaError?.message,
+          });
         }}
       />
     </main>

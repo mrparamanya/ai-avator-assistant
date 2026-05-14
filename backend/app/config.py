@@ -45,6 +45,7 @@ class Settings:
     groq_base_url: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
     groq_model: str = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
+    groq_stt_model: str = os.getenv("GROQ_STT_MODEL", "whisper-large-v3")
     default_language: str = os.getenv("DEFAULT_LANGUAGE", "en")
     english_only: bool = os.getenv("ENGLISH_ONLY", "false").lower() == "true"
     english_voice: str = os.getenv("ENGLISH_VOICE", "en-US-AriaNeural")

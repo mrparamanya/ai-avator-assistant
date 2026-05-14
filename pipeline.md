@@ -34,7 +34,51 @@ Browser microphone
 The browser decides how to send audio based on the active voice mode:
 
 - If LiveKit is configured and the room flow is available, audio is published to a room.
-- If LiveKit is unavailable, the browser falls back to the upload-based HTTP path.
+- If you explicitly switch to HTTP fallback, the browser uses the upload-based HTTP path.
+
+### Main Flow Diagram
+
+```mermaid
+flowchart LR
+  U[User speaks] --> F[Browser / Frontend]
+
+  F --> R{Route selection}
+
+  R -->|HTTP fallback| H1[AudioWorklet + VAD]
+  H1 --> H2[WAV blob]
+  H2 --> H3[POST /voice/respond]
+
+  R -->|LiveKit room| L1[Request token from /livekit/token]
+  L1 --> L2[Join LiveKit room]
+  L2 --> L3[Publish microphone track]
+  L3 --> LK[(LiveKit Room)]
+  LK --> W[Backend worker joins room]
+  W --> W1[Receive user audio]
+
+  H3 --> O[Orchestrator / shared AI core]
+  W1 --> O
+
+  O --> S[STT]
+  S --> T[Transcript]
+  T --> M[LLM + session memory]
+  M --> V[Language router]
+  V --> X[TTS]
+  X --> A[Assistant audio]
+
+  A -->|HTTP fallback| P[Return /audio/<file>.mp3]
+  P --> B[Browser plays audio]
+
+  A -->|LiveKit room| LK2[Publish assistant audio back to room]
+  LK2 --> B2[Browser subscribes]
+  B2 --> B
+
+  B --> I[Interrupt / new speech]
+  I --> F
+
+  style LK fill:#eef6ff,stroke:#4a78c2,stroke-width:2px
+  style W fill:#fff4e6,stroke:#d98b2b,stroke-width:2px
+  style O fill:#eefcef,stroke:#2f8f4e,stroke-width:2px
+```
 
 ## 3. Full Workflow Stages
 

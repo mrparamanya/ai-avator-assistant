@@ -69,27 +69,36 @@ async def voice_respond(
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Audio upload is empty")
 
-    logger.info("HTTP fallback voice request received for session_id=%s size=%s", session_id, len(audio_bytes))
+    logger.info(
+        "[API] voice request received session_id=%s filename=%s content_type=%s size=%s",
+        session_id,
+        audio.filename or "unknown",
+        audio.content_type or "unknown",
+        len(audio_bytes),
+    )
 
     orchestrator = Orchestrator(settings)
     try:
         response = await orchestrator.respond(audio_bytes=audio_bytes, session_id=session_id)
         logger.info(
-            "HTTP fallback voice response completed for session_id=%s interrupted=%s voice=%s",
+            "[API] voice response completed session_id=%s turn_id=%s interrupted=%s voice=%s transcript_len=%s response_len=%s",
             session_id,
+            response.turn_id,
             response.interrupted,
             response.selected_voice,
+            len(response.transcript or ""),
+            len(response.response_text or ""),
         )
         return response
     except PipelineError as exc:
-        logger.error("HTTP fallback voice pipeline failed for session_id=%s: %s", session_id, exc)
+        logger.error("[API] voice pipeline failed session_id=%s error=%s", session_id, exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/sessions/{session_id}/interrupt", response_model=InterruptResponse)
 async def interrupt_session(session_id: str) -> InterruptResponse:
     interrupted, active_turn_id = session_store.interrupt(session_id)
-    logger.info("Session interrupted session_id=%s active_turn_id=%s", session_id, active_turn_id)
+    logger.info("[API] session interrupted session_id=%s active_turn_id=%s interrupted=%s", session_id, active_turn_id, interrupted)
     return InterruptResponse(
         session_id=session_id,
         interrupted=interrupted,
@@ -108,7 +117,7 @@ async def get_session_memory(session_id: str) -> SessionMemoryResponse:
 @router.delete("/sessions/{session_id}/memory", response_model=SessionMemoryResponse)
 async def clear_session_memory(session_id: str) -> SessionMemoryResponse:
     session_store.clear(session_id)
-    logger.info("Session memory cleared session_id=%s", session_id)
+    logger.info("[API] session memory cleared session_id=%s", session_id)
     return SessionMemoryResponse(session_id=session_id, messages=[])
 
 
@@ -141,7 +150,7 @@ async def set_session_mode(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    logger.info("Session mode updated session_id=%s mode=%s", session_id, mode)
+    logger.info("[API] session mode updated session_id=%s mode=%s", session_id, mode)
     return SessionModeResponse(
         session_id=session_id,
         mode=mode,

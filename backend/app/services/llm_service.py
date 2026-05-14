@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from ..config import Settings
 
 
@@ -17,6 +19,9 @@ ENGLISH_ONLY_SYSTEM_PROMPT = (
     "Keep responses short, clear, and high quality. Prefer direct answers, ask at most one focused "
     "follow-up when needed, and keep replies short enough for spoken playback unless the user asks for detail."
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class LLMService:
@@ -37,6 +42,13 @@ class LLMService:
         messages.extend(history or [])
         messages.append({"role": "user", "content": transcript})
 
+        logger.info(
+            "[LLM] start model=%s history_messages=%s transcript=%s",
+            self.settings.groq_model,
+            len(history or []),
+            transcript[:120],
+        )
+
         client = AsyncGroq(api_key=self.settings.groq_api_key)
         try:
             response = await client.chat.completions.create(
@@ -51,4 +63,5 @@ class LLMService:
         message = response.choices[0].message.content if response.choices else ""
         if not message:
             raise RuntimeError("Groq returned an empty response.")
+        logger.info("[LLM] done model=%s response=%s", self.settings.groq_model, message[:120])
         return message.strip()

@@ -4,6 +4,15 @@ from ..config import Settings
 from ..models.schemas import LiveKitTokenRequest, LiveKitTokenResponse
 
 
+def _normalize_livekit_ws_url(url: str) -> str:
+    normalized = url.strip().rstrip("/")
+    if normalized.startswith("http://"):
+        return f"ws://{normalized[len('http://'):]}"
+    if normalized.startswith("https://"):
+        return f"wss://{normalized[len('https://'):]}"
+    return normalized
+
+
 class LiveKitService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -33,7 +42,7 @@ class LiveKitService:
         )
         return LiveKitTokenResponse(
             token=token,
-            url=self.settings.livekit_url,
+            url=_normalize_livekit_ws_url(self.settings.livekit_url),
             room_name=request.room_name,
             identity=request.identity,
         )

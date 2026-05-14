@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from ..config import Settings
 from ..models.schemas import VoiceResponse
 from .language_router import LanguageRouter
@@ -11,6 +13,9 @@ from .tts_service import TextToSpeechService
 
 class PipelineError(RuntimeError):
     """Raised when a voice pipeline step fails in a user-facing way."""
+
+
+logger = logging.getLogger(__name__)
 
 
 class Orchestrator:
@@ -32,19 +37,35 @@ class Orchestrator:
 
     async def respond(self, audio_bytes: bytes, session_id: str) -> VoiceResponse:
         turn_id = self.sessions.start_turn(session_id)
+        logger.info("[PIPELINE] turn started session_id=%s turn_id=%s audio_bytes=%s", session_id, turn_id, len(audio_bytes))
         try:
+            logger.info("[PIPELINE] STT start session_id=%s turn_id=%s provider=%s", session_id, turn_id, self.settings.stt_provider)
             transcript = await self.stt.transcribe(audio_bytes)
+            logger.info("[PIPELINE] STT done session_id=%s turn_id=%s transcript=%s", session_id, turn_id, transcript[:120])
             if self.sessions.is_interrupted(session_id, turn_id):
+                logger.info("[PIPELINE] turn interrupted after STT session_id=%s turn_id=%s", session_id, turn_id)
                 return self._interrupted_response(session_id, turn_id, transcript)
 
             history = self.sessions.get_messages(session_id)
+            logger.info("[PIPELINE] LLM start session_id=%s turn_id=%s history_messages=%s", session_id, turn_id, len(history))
             response_text = await self.llm.generate(transcript, history=history)
+            logger.info("[PIPELINE] LLM done session_id=%s turn_id=%s response=%s", session_id, turn_id, response_text[:120])
             if self.sessions.is_interrupted(session_id, turn_id):
+                logger.info("[PIPELINE] turn interrupted after LLM session_id=%s turn_id=%s", session_id, turn_id)
                 return self._interrupted_response(session_id, turn_id, transcript)
 
             language_choice = self.language_router.choose_voice(response_text or transcript)
+            logger.info(
+                "[PIPELINE] TTS start session_id=%s turn_id=%s language=%s voice=%s",
+                session_id,
+                turn_id,
+                language_choice.language,
+                language_choice.voice,
+            )
             audio_path = await self.tts.synthesize(response_text, language_choice.voice)
+            logger.info("[PIPELINE] TTS done session_id=%s turn_id=%s audio_path=%s", session_id, turn_id, audio_path)
             if self.sessions.is_interrupted(session_id, turn_id):
+                logger.info("[PIPELINE] turn interrupted after TTS session_id=%s turn_id=%s", session_id, turn_id)
                 return self._interrupted_response(session_id, turn_id, transcript)
 
             self.sessions.append_turn(
@@ -53,9 +74,12 @@ class Orchestrator:
                 assistant_text=response_text,
                 max_messages=self.settings.max_memory_messages,
             )
+            logger.info("[PIPELINE] turn stored session_id=%s turn_id=%s", session_id, turn_id)
         except NoSpeechDetectedError:
+            logger.info("[PIPELINE] no speech detected session_id=%s turn_id=%s", session_id, turn_id)
             return self._interrupted_response(session_id, turn_id, "", detected_language="en")
         except Exception as exc:
+            logger.exception("[PIPELINE] failed session_id=%s turn_id=%s error=%s", session_id, turn_id, exc)
             raise PipelineError(str(exc)) from exc
 
         return VoiceResponse(

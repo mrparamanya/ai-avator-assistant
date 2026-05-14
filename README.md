@@ -29,6 +29,8 @@ Follow these steps to run the full voice loop locally (LiveKit + backend + worke
 ```powershell
 cp .env.example .env
 # Edit .env and set GROQ_API_KEY, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
+# Optional: set STT_PROVIDER=groq, GROQ_MODEL=llama-3.3-70b-versatile, and GROQ_STT_MODEL=whisper-large-v3
+# to keep chat and speech transcription on separate Groq models
 ```
 
 2. Start the local LiveKit server with the repo compose file:
@@ -66,6 +68,7 @@ Notes:
 - The local LiveKit server uses `localkey` and a 32-character secret.
 - If you access the browser from another machine on the LAN, set `LIVEKIT_NODE_IP` to the host's reachable LAN IP instead of `127.0.0.1`.
 - Room-only mode is the default. Set `HTTP_FALLBACK_ENABLED=true` and `VITE_HTTP_FALLBACK_ENABLED=true` only if you intentionally want HTTP fallback.
+- In HTTP fallback mode, the frontend also offers a direct push-to-talk capture option that skips VAD/interrupt handling and sends a full voice message to `/voice/respond`.
 
 5. Frontend (in another terminal):
 
@@ -90,4 +93,6 @@ curl -X POST -F "audio=@/path/to/example.wav" -F "session_id=default" http://loc
 - If the worker prints a `registered worker` line with a `wss://` URL, it connected to LiveKit Cloud.
 - If you see connection errors, confirm `LIVEKIT_URL` uses `ws://` (local) or `wss://` (cloud) and the server is running.
 - If no speech is detected, check the frontend VAD settings and upload a short WAV to `/voice/respond` to isolate STT/LLM/TTS.
+- If Groq STT is configured with a chat model by mistake, the backend will fall back to `whisper-large-v3` automatically.
+- If LiveKit room audio is unstable, switch to HTTP fallback explicitly and use the direct push-to-talk capture mode to bypass VAD while keeping the voice pipeline available.
 
