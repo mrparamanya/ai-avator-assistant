@@ -63,6 +63,7 @@ cd backend
 ```
 
 Notes:
+
 - Use `LIVEKIT_URL=ws://localhost:7880` for a local server, or `wss://...` for LiveKit Cloud.
 - Ensure `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` match your LiveKit instance.
 - The local LiveKit server uses `localkey` and a 32-character secret.
@@ -79,6 +80,7 @@ npm.cmd run dev -- --port 5173
 ```
 
 6. Verify the system:
+
 - Health: `GET http://localhost:8000/health`
 - HTTP fallback test (upload a WAV):
 
@@ -95,4 +97,3 @@ curl -X POST -F "audio=@/path/to/example.wav" -F "session_id=default" http://loc
 - If no speech is detected, check the frontend VAD settings and upload a short WAV to `/voice/respond` to isolate STT/LLM/TTS.
 - If Groq STT is configured with a chat model by mistake, the backend will fall back to `whisper-large-v3` automatically.
 - If LiveKit room audio is unstable, switch to HTTP fallback explicitly and use the direct push-to-talk capture mode to bypass VAD while keeping the voice pipeline available.
-

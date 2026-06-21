@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { Mic, MicOff, PhoneCall, PhoneOff, Radio, Square, Volume2 } from "lucide-react";
-import { ConnectionState, Room, RoomEvent, Track, createLocalAudioTrack } from "livekit-client";
+import { ConnectionState, Room, RoomEvent, Track, LocalAudioTrack } from "livekit-client";
 import "./styles.css";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api";
@@ -80,6 +80,8 @@ function App() {
   const livekitLocalTrackRef = React.useRef(null);
   const audioContextRef = React.useRef(null);
   const monitorContextRef = React.useRef(null);
+  const debugAudioContextRef = React.useRef(null);
+  const debugTimeoutRef = React.useRef(null);
   const monitorFrameRef = React.useRef(0);
   const monitorSpeakingSinceRef = React.useRef(0);
   const monitorLogRef = React.useRef(0);
@@ -113,25 +115,76 @@ function App() {
     }, 0);
   }
 
+  // Debug function to test raw stream audio level (bypasses LiveKit)
+  function testStreamAudioLevel(stream) {
+    // Wait a moment for mic to stabilize
+    debugTimeoutRef.current = setTimeout(() => {
+      const ctx = new AudioContext();
+      debugAudioContextRef.current = ctx;
+      const analyser = ctx.createAnalyser();
+      const source = ctx.createMediaStreamSource(stream);
+      source.connect(analyser);
+      analyser.fftSize = 256;
+      const data = new Float32Array(analyser.frequencyBinCount);
+
+      const check = () => {
+        if (stream.active) {
+          analyser.getFloatTimeDomainData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+          const rms = Math.sqrt(sum / data.length);
+          logAppEvent("info", "Raw stream test RMS (delayed)", { rms: Number(rms.toFixed(4)) });
+          requestAnimationFrame(check);
+        } else {
+          ctx.close();
+          debugAudioContextRef.current = null;
+        }
+      };
+      check();
+    }, 500); // Wait 500ms for mic to stabilize
+  }
+
   React.useEffect(() => {
     statusRef.current = status;
   }, [status]);
 
+  // Clean up stream resources when mediaState changes — never destroy LiveKit connection here
   React.useEffect(() => {
     return () => {
+      if (!mediaStream) return;
       stopVadMonitor();
       cleanupRecorder();
       cleanupDirectRecorder();
-      disconnectLiveKitRoom();
       requestControllerRef.current?.abort();
-      mediaStream?.getTracks().forEach((track) => track.stop());
+      clearTimeout(debugTimeoutRef.current);
+      void debugAudioContextRef.current?.close();
+      debugAudioContextRef.current = null;
+      mediaStream.getTracks().forEach((track) => track.stop());
     };
   }, [mediaStream]);
+
+  // Clean up LiveKit only on unmount
+  React.useEffect(() => {
+    return () => {
+      disconnectLiveKitRoom();
+    };
+  }, []);
 
   const isRecording = status === "listening" && !livekitConnected && isHttpMode;
 
   function getLocalMicTrack() {
-    return livekitLocalTrackRef.current?.mediaStreamTrack || mediaStream?.getAudioTracks?.()[0] || null;
+    const refTrack = livekitLocalTrackRef.current;
+    const fromRef = refTrack?.mediaStreamTrack;
+    const fromStream = mediaStream?.getAudioTracks?.()[0] ?? null;
+    if (!fromRef && !fromStream) {
+      logAppEvent("warn", "getLocalMicTrack: no track found", {
+        refIsNull: refTrack === null,
+        refIsLocalAudioTrack: refTrack?.constructor?.name === "LocalAudioTrack",
+        mediaStreamReady: Boolean(mediaStream),
+        mediaStreamId: mediaStream?.id ?? null,
+      });
+    }
+    return fromRef || fromStream || null;
   }
 
   function clearRemoteAudioElement() {
@@ -250,20 +303,49 @@ function App() {
     setStatus("connecting");
     try {
       unlockAudio();
-      const localTrack = await createLocalAudioTrack({
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
+      // Get microphone access using the same function as HTTP mode
+      const stream = await getVoiceStream();
+
+      const audioTrack = stream.getAudioTracks()[0];
+      logAppEvent("info", "Got microphone track", {
+        enabled: audioTrack.enabled,
+        readyState: audioTrack.readyState,
+        label: audioTrack.label,
+        id: audioTrack.id,
       });
-      localTrack.mediaStreamTrack.enabled = true;
-      logAppEvent("info", "Local mic track state", {
-        enabled: localTrack.mediaStreamTrack.enabled,
-        readyState: localTrack.mediaStreamTrack.readyState,
+
+      // Create LocalAudioTrack directly from the MediaStreamTrack
+      const localTrack = new LocalAudioTrack(audioTrack, {
+        name: "browser-mic",
       });
+      localTrack.mediaStream = stream; // Associate with original getUserMedia stream
       livekitLocalTrackRef.current = localTrack;
-      const stream = new MediaStream([localTrack.mediaStreamTrack]);
       setMediaStream(stream);
-      startVadMonitor(stream, { logLabel: "livekit" });
+
+      // Ensure the track is enabled before publishing
+      if (import.meta.env.DEV) {
+        if (audioTrack.enabled) {
+          logAppEvent("info", "Microphone track is enabled");
+        } else {
+          logAppEvent("warn", "Microphone track is disabled, enabling...");
+        }
+      }
+      if (!audioTrack.enabled) {
+        audioTrack.enabled = true;
+      }
+
+      // Log LocalAudioTrack details (DEV-only)
+      if (import.meta.env.DEV) {
+        logAppEvent("info", "LocalAudioTrack details", {
+          trackId: localTrack.mediaStreamTrack?.id,
+          enabled: localTrack.mediaStreamTrack?.enabled,
+          readyState: localTrack.mediaStreamTrack?.readyState,
+          hasMediaStream: Boolean(localTrack.mediaStream),
+        });
+      }
+
+      // VAD monitor consumes stream audio via Web Audio API
+      startVadMonitor(stream, { logLabel: "livekit" }, audioTrack);
 
       const tokenResponse = await fetch(`${API_BASE_URL}/livekit/token`, {
         method: "POST",
@@ -374,10 +456,24 @@ function App() {
           ensureRemoteAudioSubscription(publication, participant);
         });
       });
-      logAppEvent("info", "Published local microphone track", {
-        sessionId,
-        source: String(localTrack.source),
-      });
+      if (import.meta.env.DEV) {
+        logAppEvent("info", "Published local microphone track", {
+          sessionId,
+          source: String(localTrack.source),
+          trackId: localTrack.mediaStreamTrack?.id,
+          trackEnabled: localTrack.mediaStreamTrack?.enabled,
+        });
+
+        setTimeout(() => {
+          const track = livekitLocalTrackRef.current;
+          if (track) {
+            logAppEvent("info", "Post-publish track status", {
+              enabled: track.mediaStreamTrack?.enabled,
+              readyState: track.mediaStreamTrack?.readyState,
+            });
+          }
+        }, 2000);
+      }
 
       roomRef.current = room;
       setLivekitConnected(true);
@@ -404,6 +500,8 @@ function App() {
       stopVadMonitor();
       cleanupRecorder();
       mediaStream?.getTracks().forEach((track) => track.stop());
+      void debugAudioContextRef.current?.close();
+      debugAudioContextRef.current = null;
       disconnectLiveKitRoom({ skipDisconnect: true });
       setMediaStream(null);
       logAppEvent("warn", "LiveKit connection failed", {
@@ -596,22 +694,33 @@ function App() {
     }
   }
 
-  function startVadMonitor(stream, options = {}) {
+  function startVadMonitor(stream, options = {}, micTrack = null) {
+    // Always clean up existing monitor to avoid stale state
     if (monitorContextRef.current) {
-      if (options.logLabel) {
-        monitorLabelRef.current = options.logLabel;
-        logAppEvent("info", "Mic monitor updated", { label: monitorLabelRef.current });
-      }
-      return;
+      logAppEvent("info", "Cleaning up existing VAD monitor before starting new one");
+      stopVadMonitor();
     }
 
     monitorLabelRef.current = options.logLabel || "";
     monitorLogRef.current = 0;
-    logAppEvent("info", "Mic monitor started", { label: monitorLabelRef.current });
+    logAppEvent("info", "Mic monitor started", { label: monitorLabelRef.current, streamId: stream.id });
 
     const monitorContext = new AudioContext();
+    logAppEvent("info", "VAD AudioContext created", { state: monitorContext.state });
+
+    // Ensure AudioContext is running
+    if (monitorContext.state === "suspended") {
+      monitorContext.resume().then(() => {
+        logAppEvent("info", "VAD AudioContext resumed");
+      });
+    }
+
     const analyser = monitorContext.createAnalyser();
+    analyser.fftSize = 2048;
+
     const source = monitorContext.createMediaStreamSource(stream);
+    logAppEvent("info", "VAD source connected", { trackCount: stream.getAudioTracks().length });
+
     const silenceGain = monitorContext.createGain();
     const samples = new Float32Array(analyser.fftSize);
     silenceGain.gain.value = 0;
@@ -622,9 +731,16 @@ function App() {
 
     const tick = () => {
       if (monitorContext.state === "suspended") {
+        logAppEvent("warn", "VAD AudioContext is suspended, resuming...");
         void monitorContext.resume();
       }
-      analyser.getFloatTimeDomainData(samples);
+      // Double-check we can still read from the source
+      try {
+        analyser.getFloatTimeDomainData(samples);
+      } catch (e) {
+        logAppEvent("error", "VAD analyser failed to get data", { error: e.message });
+        return;
+      }
       let sum = 0;
       for (let index = 0; index < samples.length; index += 1) {
         const sample = samples[index];
@@ -632,17 +748,37 @@ function App() {
       }
       const rms = Math.sqrt(sum / samples.length);
       const now = performance.now();
-      const localTrack = getLocalMicTrack();
+      const localTrack = micTrack || getLocalMicTrack();
+
+      if (import.meta.env.DEV) {
+        if (monitorLabelRef.current === "livekit" && monitorLogRef.current === 0 && rms > 0) {
+          logAppEvent("info", "VAD monitor detecting audio", {
+            rms: Number(rms.toFixed(4)),
+          });
+        }
+
+        if (monitorLabelRef.current && now - monitorLogRef.current >= 1000) {
+          logAppEvent("info", "Mic level", {
+            label: monitorLabelRef.current,
+            rms: Number(rms.toFixed(4)),
+            enabled: localTrack?.enabled,
+            muted: localTrack?.muted,
+            readyState: localTrack?.readyState,
+          });
+        }
+      }
 
       if (monitorLabelRef.current && now - monitorLogRef.current >= 1000) {
         monitorLogRef.current = now;
-        logAppEvent("info", "Mic level", {
-          label: monitorLabelRef.current,
-          rms: Number(rms.toFixed(4)),
-          enabled: localTrack?.enabled,
-          muted: localTrack?.muted,
-          readyState: localTrack?.readyState,
-        });
+        if (!import.meta.env.DEV) {
+          logAppEvent("info", "VAD mic level", {
+            label: monitorLabelRef.current,
+            rms: Number(rms.toFixed(4)),
+            enabled: localTrack?.enabled,
+            muted: localTrack?.muted,
+            readyState: localTrack?.readyState,
+          });
+        }
       }
 
       if (monitorLabelRef.current === "livekit" && rms < 0.0005) {
@@ -796,6 +932,8 @@ function App() {
     stopVadMonitor();
     cleanupDirectRecorder();
     disconnectLiveKitRoom();
+    void debugAudioContextRef.current?.close();
+    debugAudioContextRef.current = null;
     setMediaStream(null);
     setLastResponse(null);
   }

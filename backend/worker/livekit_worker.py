@@ -15,7 +15,7 @@ from edge_tts.exceptions import NoAudioReceived
 
 from app.config import Settings
 from app.services.language_router import LanguageRouter
-from app.services.stt_service import SpeechToTextService
+from app.services.stt_service import NoSpeechDetectedError, SpeechToTextService
 from livekit.agents import JobContext, WorkerOptions, cli
 from livekit.agents.language import LanguageCode
 from livekit.agents.stt import (
@@ -82,13 +82,18 @@ class _AudioRmsLogger(rtc.FrameProcessor[rtc.AudioFrame]):
         rms = (square_sum / sample_count) ** 0.5 / 32768
         peak = peak_sample / 32768
         self._last_log = now
+
+        first_samples = struct.unpack("<" + "h" * min(8, sample_count), raw[: min(8, sample_count) * 2])
+        has_nonzero = any(s != 0 for s in first_samples)
         logger.info(
-            "[WORKER] Audio level %s rms=%.4f peak=%.4f rate=%s duration=%.3f",
+            "[WORKER] Audio level %s rms=%.4f peak=%.4f rate=%s duration=%.3f nonzero=%s first8=%s",
             self._label,
             rms,
             peak,
             frame.sample_rate,
             frame.duration,
+            has_nonzero,
+            list(first_samples),
         )
         return frame
 
@@ -170,8 +175,18 @@ class BackendSpeechToText(LiveKitSTT[None]):
         conn_options: APIConnectOptions,
     ) -> SpeechEvent:
         merged_frame = merge_frames(buffer)
-        transcript = await self._service.transcribe(merged_frame.to_wav_bytes())
         language_code = language if language is not NOT_GIVEN else self._settings.default_language
+
+        try:
+            transcript = await self._service.transcribe(merged_frame.to_wav_bytes())
+        except NoSpeechDetectedError:
+            logger.info("[STT] No speech detected in audio buffer — returning empty transcript")
+            return SpeechEvent(
+                type=SpeechEventType.FINAL_TRANSCRIPT,
+                request_id=uuid4().hex,
+                alternatives=[SpeechData(language=language_code, text="")],
+            )
+
         frame_samples = getattr(merged_frame, "samples_per_channel", "unknown")
         frame_rate = getattr(merged_frame, "sample_rate", "unknown")
         frame_channels = getattr(merged_frame, "num_channels", "unknown")
